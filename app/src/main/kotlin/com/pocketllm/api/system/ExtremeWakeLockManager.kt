@@ -75,7 +75,9 @@ class ExtremeWakeLockManager(context: Context) {
         appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     }.getOrNull()
 
-    private val _status = MutableStateFlow(WakeLockStatus())
+    private val _status = MutableStateFlow(
+        WakeLockStatus(batteryOptimizationIgnored = isIgnoringBatteryOptimizations()),
+    )
 
     /** Current state of the wake-lock stack. */
     val status: StateFlow<WakeLockStatus> = _status.asStateFlow()
@@ -190,6 +192,25 @@ class ExtremeWakeLockManager(context: Context) {
             Log.w(TAG, "isIgnoringBatteryOptimizations failed", t)
             false
         }
+    }
+
+    /**
+     * Re-reads current wake-lock and Doze exemption states from Android and publishes the fresh
+     * snapshot to [status]. Safe to invoke on startup, Activity `ON_RESUME`, or periodic polls.
+     */
+    fun refreshStatus(): WakeLockStatus = synchronized(lock) {
+        val cpuHeld = cpuWakeLock?.isHeld == true
+        val wifiHeld = wifiLock?.isHeld == true
+        val multicastHeld = multicastLock?.isHeld == true
+        val updated = _status.value.copy(
+            cpuWakeLockHeld = cpuHeld,
+            wifiLockHeld = wifiHeld,
+            multicastLockHeld = multicastHeld,
+            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(),
+            wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else WIFI_LABEL_INACTIVE,
+        )
+        _status.value = updated
+        updated
     }
 
     /**

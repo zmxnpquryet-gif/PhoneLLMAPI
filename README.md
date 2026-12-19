@@ -1,4 +1,4 @@
-# PhoneLLMAPI (PocketLLM)
+# PhoneLLMAPI (PocketLLMAPI)
 
 스마트폰을 **온디바이스 로컬 LLM API 서버**로 만들어 주는 Kotlin Android 애플리케이션입니다.  
 업스트림 **`llama.cpp` master 브랜치**를 무수정 네이티브 백엔드로 사용하고, **Ollama 호환 REST/NDJSON API** (기본 포트 `11434`) 및 **OpenAI `/v1/*` 호환 API**를 동시에 제공하며, **Material 3 Expressive (M3E `1.5.0`)** UI로 설계되었습니다.
@@ -52,8 +52,11 @@ cd PhoneLLMAPI
 # 전체 단위 및 Ktor CIO 통합 테스트 실행
 ./gradlew :core-protocol:test :core-engine:test :core-server:test
 
-# ARM64 + x86_64 네이티브 llama.cpp 포함 Debug APK 빌드
-./gradlew :app:assembleDebug
+# ARM64 네이티브 llama.cpp 포함 R8 최적화 Release APK 빌드
+./gradlew :app:assembleRelease
+
+# 에뮬레이터용 x86_64까지 함께 빌드하려면
+./gradlew :app:assembleRelease -PincludeX86=true
 ```
 
 ## 빠른 사용 예시

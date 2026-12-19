@@ -80,7 +80,7 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 1. Extreme Optimization Presets & Hardware Info
@@ -449,7 +449,7 @@ fun SettingsScreen(
                 )
                 ToggleRow(
                     title = "mDNS LAN 자동 탐색 (_ollama._tcp)",
-                    subtitle = "같은 Wi-Fi 네트워크에서 PocketLLM 서버 자동 광고",
+                    subtitle = "같은 Wi-Fi 네트워크에서 PocketLLMAPI 서버 자동 광고",
                     checked = s.enableMdns,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableMdns = v) } },
                 )
@@ -516,7 +516,7 @@ fun SettingsScreen(
             ) {
                 ToggleRow(
                     title = "Dynamic Color (바탕화면 색상 연동)",
-                    subtitle = "끄면 PocketLLM 전용 Electric Cyan · Ultraviolet 팔레트를 사용합니다",
+                    subtitle = "끄면 PocketLLMAPI 전용 Electric Cyan · Ultraviolet 팔레트를 사용합니다",
                     checked = s.useDynamicColor,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(useDynamicColor = v) } },
                 )

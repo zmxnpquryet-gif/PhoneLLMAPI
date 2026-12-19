@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -67,6 +68,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pocketllm.api.system.QrMatrix
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import com.pocketllm.api.ui.theme.PocketMetricStyle
@@ -236,14 +238,14 @@ fun ExpressiveMetricTile(
         contentColor = contentColor,
         border = BorderStroke(1.dp, contentColor.copy(alpha = 0.10f)),
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(38.dp)
                         .clip(medallionShape)
                         .background(contentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
@@ -252,12 +254,12 @@ fun ExpressiveMetricTile(
                         imageVector = icon,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = contentColor.copy(alpha = 0.82f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -265,7 +267,7 @@ fun ExpressiveMetricTile(
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
                 text = value,
@@ -273,6 +275,11 @@ fun ExpressiveMetricTile(
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 13.sp,
+                    maxFontSize = 20.sp,
+                    stepSize = 1.sp,
+                ),
                 overflow = TextOverflow.Ellipsis,
             )
 

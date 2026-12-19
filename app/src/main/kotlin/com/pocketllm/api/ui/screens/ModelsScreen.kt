@@ -20,18 +20,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,12 +70,15 @@ fun ModelsScreen(
     onLoadModel: (String) -> Unit,
     onUnloadModel: () -> Unit,
     onDownloadCatalog: (CatalogModel) -> Unit,
+    onPauseDownload: (String) -> Unit,
     onCancelDownload: (String) -> Unit,
     onImportGguf: () -> Unit,
     onDeleteModel: (String) -> Unit,
 ) {
     var selectedTierName by rememberSaveable { mutableStateOf("ALL") }
-    val installedIds = state.installedModels.map { it.id.lowercase() }.toSet()
+    val realInstalledModels = state.installedModels.filterNot { it.isBuiltInDiagnostic }
+    val diagnosticModel = state.installedModels.firstOrNull { it.isBuiltInDiagnostic }
+    val installedIds = realInstalledModels.map { it.id.lowercase() }.toSet()
     val filteredCatalog = if (selectedTierName == "ALL") {
         ModelCatalog.models
     } else {
@@ -82,7 +89,7 @@ fun ModelsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // 1. Header + Local SAF Import Banner
@@ -111,8 +118,8 @@ fun ModelsScreen(
                             Text(
                                 text = String.format(
                                     Locale.US,
-                                    "설치됨 %d개 · 현재 가용 RAM %.1f GB",
-                                    state.installedModels.size,
+                                    "설치된 GGUF %d개 · 현재 가용 RAM %.1f GB",
+                                    realInstalledModels.size,
                                     availRamGb,
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
@@ -141,23 +148,40 @@ fun ModelsScreen(
         // 2. Installed Models
         item {
             ExpressiveSectionHeader(
-                title = "설치된 모델",
+                title = "설치된 GGUF 모델",
                 subtitle = "Ollama 태그 이름으로 /api/chat · /api/generate · /v1/chat/completions에서 호출됩니다",
             )
         }
 
-        items(state.installedModels, key = { it.id }) { model ->
-            InstalledModelCard(
-                model = model,
-                isLoaded = state.loadedModel?.descriptor?.id == model.id,
-                isLoading = state.isModelLoading && state.settings.selectedModelId == model.id,
-                kvCacheType = state.settings.kvCacheType,
-                contextLength = state.settings.contextLength,
-                availableRamBytes = availRamBytes,
-                onLoad = { onLoadModel(model.id) },
-                onUnload = onUnloadModel,
-                onDelete = { onDeleteModel(model.id) },
-            )
+        if (realInstalledModels.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Text(
+                        text = "아직 설치된 GGUF 모델이 없습니다. 아래 카탈로그에서 다운로드하거나 위 버튼으로 기기 내 .gguf 파일을 가져오세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        } else {
+            items(realInstalledModels, key = { it.id }) { model ->
+                InstalledModelCard(
+                    model = model,
+                    isLoaded = state.loadedModel?.descriptor?.id == model.id,
+                    isLoading = state.isModelLoading && state.settings.selectedModelId == model.id,
+                    kvCacheType = state.settings.kvCacheType,
+                    contextLength = state.settings.contextLength,
+                    availableRamBytes = availRamBytes,
+                    onLoad = { onLoadModel(model.id) },
+                    onUnload = onUnloadModel,
+                    onDelete = { onDeleteModel(model.id) },
+                )
+            }
         }
 
         // 3. 2026 Verified Hugging Face Catalog
@@ -200,9 +224,33 @@ fun ModelsScreen(
                 downloadProgress = download,
                 availableRamGb = availRamGb,
                 onDownload = { onDownloadCatalog(item) },
+                onPause = { onPauseDownload(item.ollamaTag) },
                 onCancel = { onCancelDownload(item.ollamaTag) },
                 onLoad = { onLoadModel(item.ollamaTag) },
             )
+        }
+
+        if (diagnosticModel != null) {
+            item {
+                Spacer(Modifier.height(4.dp))
+                ExpressiveSectionHeader(
+                    title = "개발자용 API 연결 테스트 모델 (내장)",
+                    subtitle = "실제 LLM 가중치 없이 PC/앱에서 Ollama·OpenAI API 연결과 스트리밍만 점검하는 가상 에코 모델입니다",
+                )
+            }
+            item(key = diagnosticModel.id) {
+                InstalledModelCard(
+                    model = diagnosticModel,
+                    isLoaded = state.loadedModel?.descriptor?.id == diagnosticModel.id,
+                    isLoading = state.isModelLoading && state.settings.selectedModelId == diagnosticModel.id,
+                    kvCacheType = state.settings.kvCacheType,
+                    contextLength = state.settings.contextLength,
+                    availableRamBytes = availRamBytes,
+                    onLoad = { onLoadModel(diagnosticModel.id) },
+                    onUnload = onUnloadModel,
+                    onDelete = { onDeleteModel(diagnosticModel.id) },
+                )
+            }
         }
 
         item { Spacer(Modifier.height(12.dp)) }
@@ -258,8 +306,11 @@ private fun InstalledModelCard(
                         text = model.id,
                         style = PocketMonoStyle,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 if (isLoaded) {
                     ExpressiveStatusBadge(
                         label = "로드됨",
@@ -340,6 +391,7 @@ private fun CatalogModelCard(
     downloadProgress: com.pocketllm.api.data.DownloadProgress?,
     availableRamGb: Double,
     onDownload: () -> Unit,
+    onPause: () -> Unit,
     onCancel: () -> Unit,
     onLoad: () -> Unit,
 ) {
@@ -363,6 +415,8 @@ private fun CatalogModelCard(
                         text = item.displayName,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "${item.ollamaTag} · ${item.repoId}",
@@ -372,6 +426,7 @@ private fun CatalogModelCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 TagChip(item.tier.labelKo)
             }
 
@@ -410,28 +465,15 @@ private fun CatalogModelCard(
                 )
             }
 
-            if (downloadProgress != null && downloadProgress.error == null && downloadProgress.status != "success") {
-                val speedMb = downloadProgress.bytesPerSec / (1024.0 * 1024.0)
-                ExpressiveWavyDownloadBar(
-                    progress = if (downloadProgress.totalBytes > 0) downloadProgress.fraction else null,
-                    label = String.format(
-                        Locale.US,
-                        "%s / %s (%.1f MB/s)",
-                        formatBytes(downloadProgress.downloadedBytes),
-                        formatBytes(downloadProgress.totalBytes.takeIf { it > 0 } ?: item.approxBytes),
-                        speedMb,
-                    ),
-                )
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape,
-                ) {
-                    Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("다운로드 취소")
-                }
-            } else if (isInstalled) {
+            val dlStatus = downloadProgress?.status
+            val isActiveDownload = downloadProgress != null &&
+                (dlStatus == "downloading" || dlStatus == "verifying")
+            val isPausedDownload = downloadProgress != null &&
+                (dlStatus == "paused" || dlStatus == "cancelled")
+            val isFailedDownload = downloadProgress != null &&
+                (dlStatus == "failed" || downloadProgress.error != null)
+
+            if (isInstalled) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -450,22 +492,146 @@ private fun CatalogModelCard(
                         Text("로드하기")
                     }
                 }
+            } else if (isActiveDownload) {
+                val speedMb = downloadProgress.bytesPerSec / (1024.0 * 1024.0)
+                val barLabel = if (dlStatus == "verifying") {
+                    "GGUF 무결성 검증 중..."
+                } else {
+                    String.format(
+                        Locale.US,
+                        "%s / %s (%.1f MB/s)",
+                        formatBytes(downloadProgress.downloadedBytes),
+                        formatBytes(downloadProgress.totalBytes.takeIf { it > 0 } ?: item.approxBytes),
+                        speedMb,
+                    )
+                }
+                ExpressiveWavyDownloadBar(
+                    progress = if (dlStatus == "verifying") null else if (downloadProgress.totalBytes > 0) downloadProgress.fraction else null,
+                    label = barLabel,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onPause,
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                    ) {
+                        Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("중단", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("취소", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else if (isPausedDownload) {
+                val total = downloadProgress.totalBytes.takeIf { it > 0 } ?: item.approxBytes
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "중단됨 · ${formatBytes(downloadProgress.downloadedBytes)} / ${formatBytes(total)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${(downloadProgress.fraction * 100f).toInt()}%",
+                            style = PocketMonoStyle,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onDownload,
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("이어받기", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("취소", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             } else {
-                if (downloadProgress?.error != null) {
+                if (isFailedDownload) {
                     Text(
-                        text = "이전 다운로드 오류: ${downloadProgress.error}",
+                        text = "이전 다운로드 오류: ${downloadProgress.error ?: "연결이 중단되었습니다"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                }
-                Button(
-                    onClick = onDownload,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape,
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("다운로드 (${formatBytes(item.approxBytes)})", fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onDownload,
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("다시 시도", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("취소", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onDownload,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("다운로드 (${formatBytes(item.approxBytes)})", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

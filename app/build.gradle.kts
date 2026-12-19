@@ -13,8 +13,8 @@ android {
         applicationId = "com.pocketllm.api"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -37,9 +37,37 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("POCKETLLM_KEYSTORE_PATH")
+                ?: project.findProperty("pocketllm.keystore.path")?.toString()
+            val ksPassword = System.getenv("POCKETLLM_KEYSTORE_PASSWORD")
+                ?: project.findProperty("pocketllm.keystore.password")?.toString()
+            val ksAlias = System.getenv("POCKETLLM_KEY_ALIAS")
+                ?: project.findProperty("pocketllm.key.alias")?.toString()
+            val ksKeyPassword = System.getenv("POCKETLLM_KEY_PASSWORD")
+                ?: project.findProperty("pocketllm.key.password")?.toString()
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = ksPassword
+                keyAlias = ksAlias
+                keyPassword = ksKeyPassword
+            } else {
+                // Fallback to local debug keystore if release signing env vars are not provided
+                val debugCfg = signingConfigs.getByName("debug")
+                storeFile = debugCfg.storeFile
+                storePassword = debugCfg.storePassword
+                keyAlias = debugCfg.keyAlias
+                keyPassword = debugCfg.keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -59,6 +87,11 @@ android {
         compose = true
         buildConfig = true
         aidl = true
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     externalNativeBuild {

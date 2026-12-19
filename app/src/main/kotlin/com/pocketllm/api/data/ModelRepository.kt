@@ -39,7 +39,7 @@ import kotlin.coroutines.coroutineContext as kCoroutineContext
 /**
  * Live state of one model download. Keyed by [modelTag] (the Ollama-style catalog tag).
  *
- * [status] is one of `downloading`, `verifying`, `completed`, `cancelled` or `failed`.
+ * [status] is one of `downloading`, `verifying`, `paused`, `completed`, `cancelled` or `failed`.
  * [fraction] is safe to use for a progress bar even before the total size is known.
  */
 data class DownloadProgress(
@@ -128,8 +128,53 @@ class ModelRepository(
             _localModels.value = descriptors
             descriptors
         }
+        syncPausedPartFiles(models)
         onModelsRegistered(models)
         return models
+    }
+
+    /**
+     * Surfaces leftover `.part` files from previously paused downloads so the user can either
+     * resume (`이어받기`) or cancel and delete (`취소`) even after restarting the app.
+     */
+    private fun syncPausedPartFiles(installed: List<ModelDescriptor>) {
+        val installedIds = installed.map { it.id.lowercase() }.toSet()
+        val pausedEntries = LinkedHashMap<String, DownloadProgress>()
+        for (item in ModelCatalog.models) {
+            val tag = item.ollamaTag
+            if (installedIds.contains(tag.lowercase())) continue
+            if (activeDownloads.containsKey(tag)) continue
+            val target = safeModelFile(item.fileName) ?: continue
+            val part = File(target.parentFile, target.name + ".part")
+            if (part.isFile && part.length() > 0L) {
+                val downloaded = part.length()
+                val total = maxOf(item.approxBytes, downloaded)
+                pausedEntries[tag] = DownloadProgress(
+                    modelTag = tag,
+                    fileName = item.fileName,
+                    downloadedBytes = downloaded,
+                    totalBytes = total,
+                    bytesPerSec = 0L,
+                    status = "paused",
+                    error = null,
+                )
+            }
+        }
+        _downloads.update { current ->
+            val next = LinkedHashMap(current)
+            // Drop completed/paused progress for models that are now installed.
+            for (key in next.keys.toList()) {
+                if (installedIds.contains(key.lowercase()) && !activeDownloads.containsKey(key)) {
+                    next.remove(key)
+                }
+            }
+            for ((tag, progress) in pausedEntries) {
+                if (!next.containsKey(tag)) {
+                    next[tag] = progress
+                }
+            }
+            next
+        }
     }
 
     /**
@@ -169,12 +214,15 @@ class ModelRepository(
         }
         try {
             _downloads.update { current ->
-                // A brand-new download resets any stale estimate; resumed bytes are picked up below.
+                val priorBytes = current[tag]?.downloadedBytes?.coerceAtLeast(0L) ?: 0L
                 current + (tag to DownloadProgress(
                     modelTag = tag,
                     fileName = item.fileName,
-                    downloadedBytes = 0L,
-                    totalBytes = item.approxBytes.coerceAtLeast(0L),
+                    downloadedBytes = priorBytes,
+                    totalBytes = maxOf(item.approxBytes.coerceAtLeast(0L), priorBytes),
+                    bytesPerSec = 0L,
+                    status = "downloading",
+                    error = null,
                 ))
             }
             send(
@@ -188,6 +236,11 @@ class ModelRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
+            // OkHttp call.cancel() triggered by pause/cancel can throw IOException("Canceled")
+            // before coroutine ensureActive() runs. Do not misreport an intentional stop as failure.
+            if (!kCoroutineContext.isActive || activeDownloads[tag] !== producerJob) {
+                throw CancellationException("Download stopped for $tag", t)
+            }
             _downloads.update { current ->
                 val progress = current[tag] ?: DownloadProgress(tag, item.fileName, 0L, 0L)
                 current + (tag to progress.copy(
@@ -199,7 +252,8 @@ class ModelRepository(
             throw t
         } finally {
             // Only the producer that still owns the slot may clean it up; a newer download for the
-            // same tag (or cancelDownload, which removes the entry first) owns the state now.
+            // same tag (or pauseDownload / cancelAndDeleteDownload, which remove the entry first)
+            // owns the state now.
             if (activeDownloads[tag] === producerJob) {
                 activeDownloads.remove(tag)
                 if (!kCoroutineContext.isActive) {
@@ -207,7 +261,7 @@ class ModelRepository(
                         _downloads.update { current ->
                             val progress = current[tag] ?: return@update current
                             if (progress.status == "downloading" || progress.status == "verifying") {
-                                current + (tag to progress.copy(status = "cancelled", bytesPerSec = 0L))
+                                current + (tag to progress.copy(status = "paused", bytesPerSec = 0L))
                             } else {
                                 current
                             }
@@ -219,21 +273,54 @@ class ModelRepository(
     }.flowOn(Dispatchers.IO)
 
     /**
-     * Stops an in-flight download for [ollamaTag]. The partial `.part` file is kept so the next
-     * pull resumes. Calling this when nothing is downloading is a no-op.
+     * Pauses an in-flight download for [ollamaTag]. The partial `.part` file is kept on disk so
+     * the next pull resumes from the exact byte offset via HTTP Range.
      */
-    fun cancelDownload(ollamaTag: String) {
+    fun pauseDownload(ollamaTag: String) {
         val tag = ollamaTag.trim()
         val job = activeDownloads.remove(tag)
         _downloads.update { current ->
             val progress = current[tag] ?: return@update current
             if (progress.status == "downloading" || progress.status == "verifying") {
-                current + (tag to progress.copy(status = "cancelled", bytesPerSec = 0L))
+                current + (tag to progress.copy(status = "paused", bytesPerSec = 0L, error = null))
             } else {
                 current
             }
         }
-        job?.cancel(CancellationException("Download cancelled by user: $tag"))
+        job?.cancel(CancellationException("Download paused by user: $tag"))
+    }
+
+    /** Alias kept for compatibility; pauses the download while retaining `.part`. */
+    fun cancelDownload(ollamaTag: String) = pauseDownload(ollamaTag)
+
+    /**
+     * Cancels an active, paused, or failed download for [ollamaTag], waits for any open file
+     * stream to close, deletes the `.part` file from disk, and removes the download progress
+     * entry so the UI returns cleanly to its initial pre-download state.
+     */
+    suspend fun cancelAndDeleteDownload(ollamaTag: String) = withContext(Dispatchers.IO) {
+        val tag = ollamaTag.trim()
+        if (tag.isEmpty()) return@withContext
+        val job = activeDownloads.remove(tag)
+        val existingProgress = _downloads.value[tag]
+        _downloads.update { it - tag }
+        if (job != null) {
+            job.cancel(CancellationException("Download cancelled and deleted by user: $tag"))
+            runCatching { job.join() }
+        }
+        val fileName = existingProgress?.fileName
+            ?: ModelCatalog.findByTagOrName(tag)?.fileName
+        if (!fileName.isNullOrBlank()) {
+            safeModelFile(fileName)?.let { target ->
+                val part = File(target.parentFile, target.name + ".part")
+                if (part.exists()) {
+                    part.delete()
+                }
+            }
+        }
+        _downloads.update { current ->
+            if (activeDownloads.containsKey(tag)) current else current - tag
+        }
     }
 
     /**

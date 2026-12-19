@@ -11,6 +11,7 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <sched.h>
 
 #include <algorithm>
@@ -594,9 +595,26 @@ ggml_type kvTypeFromCode(jint code) {
     }
 }
 
+std::string g_last_backend_error;
+std::mutex g_backend_error_mutex;
+
+void setLastBackendError(const std::string& msg) {
+    std::lock_guard<std::mutex> lock(g_backend_error_mutex);
+    g_last_backend_error = msg;
+}
+
+std::string getLastBackendError() {
+    std::lock_guard<std::mutex> lock(g_backend_error_mutex);
+    return g_last_backend_error;
+}
+
 std::string buildBackendInfo() {
     const size_t count = ggml_backend_dev_count();
     if (count == 0) {
+        const std::string last_err = getLastBackendError();
+        if (!last_err.empty()) {
+            return "No GGML backend devices loaded (" + last_err + ")";
+        }
         return "No GGML backend devices loaded";
     }
     std::string out;
@@ -654,6 +672,157 @@ std::string buildBackendInfo() {
     return out;
 }
 
+std::string findSelfLibraryDir() {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<const void*>(&findSelfLibraryDir), &info) == 0 ||
+        info.dli_fname == nullptr || info.dli_fname[0] == '\0') {
+        return {};
+    }
+    const std::string fname(info.dli_fname);
+    const size_t slash = fname.find_last_of('/');
+    if (slash == std::string::npos || slash == 0) {
+        return {};
+    }
+    return fname.substr(0, slash);
+}
+
+// Probes compiled GGML CPU backend variants directly via dlopen/ggml_backend_score.
+// This is essential on Android when packaging uses extractNativeLibs="false"
+// (useLegacyPackaging = false for 16 KB zero-copy ELF alignment): nativeLibraryDir is
+// empty on disk so ggml_backend_load_all_from_path() finds 0 files, whereas Android's
+// Bionic linker resolves bare sonames straight out of base.apk!/lib/<abi>/.
+bool loadBestAndroidCpuBackend(const std::string& lib_dir) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    static constexpr const char* kCpuCandidates[] = {
+        "libggml-cpu-android_armv9.2_2.so",
+        "libggml-cpu-android_armv9.2_1.so",
+        "libggml-cpu-android_armv9.0_1.so",
+        "libggml-cpu-android_armv8.6_1.so",
+        "libggml-cpu-android_armv8.2_2.so",
+        "libggml-cpu-android_armv8.2_1.so",
+        "libggml-cpu-android_armv8.0_1.so",
+        "libggml-cpu.so",
+    };
+#elif defined(__x86_64__) || defined(_M_X64)
+    static constexpr const char* kCpuCandidates[] = {
+        "libggml-cpu-sapphirerapids.so",
+        "libggml-cpu-alderlake.so",
+        "libggml-cpu-zen4.so",
+        "libggml-cpu-cooperlake.so",
+        "libggml-cpu-icelake.so",
+        "libggml-cpu-cascadelake.so",
+        "libggml-cpu-cannonlake.so",
+        "libggml-cpu-skylakex.so",
+        "libggml-cpu-haswell.so",
+        "libggml-cpu-piledriver.so",
+        "libggml-cpu-ivybridge.so",
+        "libggml-cpu-sandybridge.so",
+        "libggml-cpu-sse42.so",
+        "libggml-cpu-x64.so",
+        "libggml-cpu.so",
+    };
+#else
+    static constexpr const char* kCpuCandidates[] = {
+        "libggml-cpu.so",
+    };
+#endif
+
+    // Build deduplicated probe prefixes: bare soname (Bionic classloader-namespace),
+    // self library directory (e.g. .../base.apk!/lib/arm64-v8a), and nativeLibraryDir.
+    std::vector<std::string> prefixes;
+    prefixes.emplace_back("");
+    const std::string self_dir = findSelfLibraryDir();
+    if (!self_dir.empty()) {
+        prefixes.push_back(self_dir);
+    }
+    if (!lib_dir.empty() && lib_dir != self_dir) {
+        prefixes.push_back(lib_dir);
+    }
+
+    using ScoreFn = int (*)();
+    int best_score = 0;
+    std::string best_path;
+    std::string last_dl_error;
+
+    for (const char* name : kCpuCandidates) {
+        std::string load_path;
+        void* handle = nullptr;
+        for (const std::string& prefix : prefixes) {
+            load_path = prefix.empty() ? std::string(name) : (prefix + "/" + name);
+            dlerror(); // clear stale error
+            handle = dlopen(load_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (handle != nullptr) {
+                break;
+            }
+            const char* err = dlerror();
+            if (err != nullptr && err[0] != '\0') {
+                last_dl_error = err;
+            }
+        }
+        if (handle == nullptr) {
+            continue;
+        }
+        auto score_fn = reinterpret_cast<ScoreFn>(dlsym(handle, "ggml_backend_score"));
+        const int score = (score_fn != nullptr) ? score_fn() : 1;
+        __android_log_print(ANDROID_LOG_DEBUG, kLogTag,
+                            "loadBestAndroidCpuBackend: probed %s -> score=%d",
+                            load_path.c_str(), score);
+        dlclose(handle);
+        if (score > best_score) {
+            best_score = score;
+            best_path = load_path;
+        }
+    }
+
+    if (!best_path.empty()) {
+        ggml_backend_reg_t reg = ggml_backend_load(best_path.c_str());
+        if (reg != nullptr && ggml_backend_dev_count() > 0) {
+            setLastBackendError("");
+            __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                "loadBestAndroidCpuBackend: loaded %s (score=%d)",
+                                best_path.c_str(), best_score);
+            return true;
+        }
+    }
+
+    // Defensive fallback: try ggml_backend_load directly in descending ISA order.
+    for (const char* name : kCpuCandidates) {
+        for (const std::string& prefix : prefixes) {
+            const std::string candidate =
+                prefix.empty() ? std::string(name) : (prefix + "/" + name);
+            if (ggml_backend_load(candidate.c_str()) != nullptr &&
+                ggml_backend_dev_count() > 0) {
+                setLastBackendError("");
+                __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                    "loadBestAndroidCpuBackend: fallback loaded %s",
+                                    candidate.c_str());
+                return true;
+            }
+        }
+    }
+    if (!last_dl_error.empty()) {
+        setLastBackendError(last_dl_error);
+    }
+    return false;
+}
+
+void ensureGgmlBackendsLoaded(const std::string& lib_dir) {
+    static std::mutex init_mutex;
+    static std::once_flag backend_once;
+    std::lock_guard<std::mutex> lock(init_mutex);
+    if (ggml_backend_dev_count() == 0) {
+        if (!lib_dir.empty()) {
+            ggml_backend_load_all_from_path(lib_dir.c_str());
+        } else {
+            ggml_backend_load_all();
+        }
+    }
+    if (ggml_backend_dev_count() == 0) {
+        loadBestAndroidCpuBackend(lib_dir);
+    }
+    std::call_once(backend_once, []() { llama_backend_init(); });
+}
+
 std::array<std::string, 9> collectModelMetadata(LlamaSession* session) {
     std::array<std::string, 9> fields{};
     if (session == nullptr || session->model == nullptr) {
@@ -699,35 +868,19 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeInitBackend)(JNIEnv* env, jobject /*thiz
                                                      jstring nativeLibDir) {
     installLogCallback();
 
-    static std::mutex init_mutex;
-    static std::once_flag backend_once;
-
     const std::string lib_dir = jstringToUtf8(env, nativeLibDir);
-
-    {
-        std::lock_guard<std::mutex> lock(init_mutex);
-        // Load the dynamically-built ggml backend modules exactly once. The CPU backend is a
-        // set of libggml-cpu-<variant>.so files; ggml_backend_load_all_from_path scores every
-        // variant in nativeLibDir and registers the best one for the current CPU.
-        if (ggml_backend_dev_count() == 0) {
-            if (!lib_dir.empty()) {
-                ggml_backend_load_all_from_path(lib_dir.c_str());
-            } else {
-                ggml_backend_load_all();
-            }
-        }
-        std::call_once(backend_once, []() { llama_backend_init(); });
-    }
+    ensureGgmlBackendsLoaded(lib_dir);
 
     const size_t devices = ggml_backend_dev_count();
     if (devices == 0) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag,
                             "nativeInitBackend: no ggml backend devices loaded (nativeLibDir=%s)",
                             lib_dir.empty() ? "<empty>" : lib_dir.c_str());
+        return JNI_FALSE;
     } else {
         __android_log_print(ANDROID_LOG_INFO, kLogTag,
-                            "nativeInitBackend: %zu backend device(s) from %s",
-                            devices, lib_dir.empty() ? "<default>" : lib_dir.c_str());
+                            "nativeInitBackend: %zu backend device(s) loaded (%s)",
+                            devices, buildBackendInfo().c_str());
     }
     return JNI_TRUE;
 }
@@ -751,6 +904,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     }
 
     installLogCallback();
+    ensureGgmlBackendsLoaded("");
 
     llama_model_params model_params = llama_model_default_params();
     model_params.load_mode = use_mmap ? LLAMA_LOAD_MODE_AUTO : LLAMA_LOAD_MODE_NONE;

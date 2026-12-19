@@ -85,7 +85,12 @@ fun PlaygroundScreen(
     }
 
     val isHttpLive = state.serverState is ServerState.Running
-    val targetModel = state.loadedModel?.descriptor?.id ?: state.settings.selectedModelId
+    val rawTargetModel = state.loadedModel?.descriptor?.id ?: state.settings.selectedModelId
+    val targetModelLabel = if (rawTargetModel == "pocketllm-diagnostic:latest") {
+        "API 연결 테스트 모드 (실제 모델 미설치)"
+    } else {
+        rawTargetModel
+    }
 
     Column(
         modifier = Modifier
@@ -115,7 +120,7 @@ fun PlaygroundScreen(
                             fontWeight = FontWeight.ExtraBold,
                         )
                         Text(
-                            text = "${if (isHttpLive) "HTTP /api/chat 스트리밍" else "직접 엔진 호출"} · $targetModel",
+                            text = "${if (isHttpLive) "HTTP /api/chat 스트리밍" else "직접 엔진 호출"} · $targetModelLabel",
                             style = PocketMonoStyle,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,

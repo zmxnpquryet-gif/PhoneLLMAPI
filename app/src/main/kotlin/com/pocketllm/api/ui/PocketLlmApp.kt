@@ -45,6 +45,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketllm.api.ui.screens.DashboardScreen
 import com.pocketllm.api.ui.screens.LogsScreen
@@ -82,6 +85,21 @@ private enum class PocketTab(val label: String, val icon: ImageVector) {
 fun PocketLlmApp(viewModel: AppViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Refresh battery exemption, network IP, Shizuku and native status whenever returning to the app
+    // (for example right after granting Doze battery exemption in Android Settings).
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshSystemStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Save the tab as its name so the enum stays stable across process death and app upgrades.
     var selectedTabName by rememberSaveable { mutableStateOf(PocketTab.DASHBOARD.name) }
@@ -181,6 +199,7 @@ fun PocketLlmApp(viewModel: AppViewModel) {
                     onToggleServer = viewModel::toggleServer,
                     onCopyText = copyText,
                     onSelectModel = viewModel::selectAndLoadModel,
+                    onOpenModelsTab = { selectedTabName = PocketTab.MODELS.name },
                     onRequestBatteryExempt = { viewModel.requestBatteryOptimizationExemption() },
                     onReclaimRam = viewModel::triggerShizukuRamReclaim,
                     onClearKv = viewModel::clearKvCache,
@@ -191,6 +210,7 @@ fun PocketLlmApp(viewModel: AppViewModel) {
                     onLoadModel = viewModel::selectAndLoadModel,
                     onUnloadModel = viewModel::unloadActiveModel,
                     onDownloadCatalog = viewModel::downloadCatalogModel,
+                    onPauseDownload = viewModel::pauseDownload,
                     onCancelDownload = viewModel::cancelDownload,
                     // GGUF files are often served as application/octet-stream, and several file
                     // providers report them as generic binary data, so accept any document and

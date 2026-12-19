@@ -7,6 +7,10 @@ build/
 
 # Android / NDK / CMake
 local.properties
+keystore.properties
+keystore/
+*.jks
+*.keystore
 app/.cxx/
 *.apk
 *.ap_

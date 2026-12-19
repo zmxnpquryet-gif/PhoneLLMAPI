@@ -421,4 +421,10 @@ val PocketMonoStyle: TextStyle = TextStyle(
  * Tabular display style for metric values in [ExpressiveMetricTile]-style cards. Uses the
  * expressive headline metrics with fixed-width digits so numbers tick smoothly while streaming.
  */
-val PocketMetricStyle: TextStyle = PocketHeadlineMedium.copy(fontFeatureSettings = "tnum")
+val PocketMetricStyle: TextStyle = PocketTitleLarge.copy(
+    fontSize = 19.sp,
+    lineHeight = 24.sp,
+    fontWeight = FontWeight.ExtraBold,
+    letterSpacing = (-0.25).sp,
+    fontFeatureSettings = "tnum",
+)

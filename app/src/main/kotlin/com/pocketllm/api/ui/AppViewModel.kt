@@ -174,6 +174,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun buildInitialState(): PocketLlmUiState {
         val nativeLoaded = runCatching { container.llamaBridge.isNativeLibraryLoaded() }.getOrDefault(false)
         val backendInfo = runCatching { container.llamaBridge.getBackendInfo() }.getOrDefault("")
+        val wakeStatus = runCatching { container.wakeLockManager.refreshStatus() }
+            .getOrElse { container.wakeLockManager.status.value }
         return PocketLlmUiState(
             serverState = container.server.state.value,
             settings = container.settingsRepository.settings.value,
@@ -181,7 +183,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             loadedModel = container.lifecycle.loadedModel.value,
             isModelLoading = container.lifecycle.isLoading.value,
             downloads = container.modelRepository.downloads.value,
-            wakeLockStatus = container.wakeLockManager.status.value,
+            wakeLockStatus = wakeStatus,
             deviceHealth = container.healthMonitor.snapshot.value,
             shizukuState = container.shizukuManager.state.value,
             schedulerSnapshot = container.scheduler.snapshot.value,
@@ -245,6 +247,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun refreshSystemStatus() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { container.healthMonitor.refresh() }
+            runCatching { container.wakeLockManager.refreshStatus() }
             runCatching {
                 val endpoint = container.networkResolver.resolve()
                 _uiState.update { it.copy(networkInfo = endpoint) }
@@ -369,6 +372,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 container.modelRepository.downloadCatalogModel(item).collect { progress ->
                     if (progress.status == "success") {
+                        autoSelectRealModelIfDiagnostic(item.ollamaTag)
                         setBanner("모델 다운로드 완료: ${item.displayName}")
                     }
                 }
@@ -380,10 +384,28 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Cancels an in-flight download, keeping its `.part` file for a later resume. */
+    /** Pauses an in-flight download, keeping its `.part` file for a later resume. */
+    fun pauseDownload(ollamaTag: String) {
+        container.modelRepository.pauseDownload(ollamaTag)
+        setBanner("다운로드를 중단했습니다 (이어받기 가능): $ollamaTag")
+    }
+
+    /** Stops an active or paused download, deletes its `.part` file, and resets to initial state. */
     fun cancelDownload(ollamaTag: String) {
-        container.modelRepository.cancelDownload(ollamaTag)
-        setBanner("다운로드를 취소했습니다: $ollamaTag")
+        viewModelScope.launch {
+            container.modelRepository.cancelAndDeleteDownload(ollamaTag)
+            setBanner("다운로드를 취소하고 임시 파일을 삭제했습니다: $ollamaTag")
+        }
+    }
+
+    private fun autoSelectRealModelIfDiagnostic(newModelId: String) {
+        val currentSelected = container.settingsRepository.settings.value.selectedModelId
+        val hasRealSelected = container.lifecycle.installedModels.value.any {
+            !it.isBuiltInDiagnostic && it.id.equals(currentSelected, ignoreCase = true)
+        }
+        if (currentSelected == DIAGNOSTIC_MODEL_ID || !hasRealSelected) {
+            container.settingsRepository.update { it.copy(selectedModelId = newModelId) }
+        }
     }
 
     /** Imports a user-picked `.gguf` document via SAF. The repository validates the GGUF header. */
@@ -398,7 +420,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 Result.failure(t)
             }
             result.fold(
-                onSuccess = { descriptor -> setBanner("GGUF 가져오기 완료: ${descriptor.displayName}") },
+                onSuccess = { descriptor ->
+                    autoSelectRealModelIfDiagnostic(descriptor.id)
+                    setBanner("GGUF 가져오기 완료: ${descriptor.displayName}")
+                },
                 onFailure = { error -> setBanner("GGUF 가져오기 실패: ${describeError(error)}") },
             )
         }
@@ -428,8 +453,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 onSuccess = { deleted ->
                     if (deleted) {
                         if (_uiState.value.settings.selectedModelId == modelId) {
+                            val nextRealModel = container.lifecycle.installedModels.value
+                                .firstOrNull { !it.isBuiltInDiagnostic }?.id
+                                ?: DIAGNOSTIC_MODEL_ID
                             container.settingsRepository.update {
-                                it.copy(selectedModelId = DIAGNOSTIC_MODEL_ID)
+                                it.copy(selectedModelId = nextRealModel)
                             }
                         }
                         setBanner("모델을 삭제했습니다: $modelId")
@@ -497,7 +525,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      */
     fun requestBatteryOptimizationExemption() {
         val alreadyExempt = runCatching {
-            container.wakeLockManager.isIgnoringBatteryOptimizations()
+            container.wakeLockManager.refreshStatus().batteryOptimizationIgnored
         }.getOrDefault(false)
         if (alreadyExempt) {
             setBanner("이미 배터리 최적화 예외가 적용되어 있습니다.")

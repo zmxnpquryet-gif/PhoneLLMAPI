@@ -7,9 +7,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeviceThermostat
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -87,6 +90,7 @@ fun DashboardScreen(
     onToggleServer: () -> Unit,
     onCopyText: (String) -> Unit,
     onSelectModel: (String) -> Unit,
+    onOpenModelsTab: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
     onReclaimRam: () -> Unit,
     onClearKv: () -> Unit,
@@ -117,7 +121,16 @@ fun DashboardScreen(
         label = "heroContent",
     )
 
-    val activeModelId = state.loadedModel?.descriptor?.id ?: state.settings.selectedModelId
+    val realModels = remember(state.installedModels) {
+        state.installedModels.filterNot { it.isBuiltInDiagnostic }
+    }
+    val loadedRealModel = state.loadedModel?.takeIf { !it.descriptor.isBuiltInDiagnostic }
+    val selectedRealModelId = remember(realModels, loadedRealModel, state.settings.selectedModelId) {
+        loadedRealModel?.descriptor?.id
+            ?: realModels.firstOrNull { it.id.equals(state.settings.selectedModelId, ignoreCase = true) }?.id
+            ?: realModels.firstOrNull()?.id
+    }
+    val snippetModelId = selectedRealModelId ?: "qwen3.5:4b"
     val apiKeyForSnippet = if (state.settings.requireAuth) state.settings.apiKey else null
 
     if (showQrDialog) {
@@ -168,7 +181,7 @@ fun DashboardScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 1. Header bar
@@ -178,18 +191,23 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PocketLLM",
+                        text = "PocketLLMAPI",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "llama.cpp · Ollama API 스마트폰 서버",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(modifier = Modifier.width(12.dp))
                 ExpressiveStatusBadge(
                     label = when (state.serverState) {
                         is ServerState.Running -> "LIVE · :${state.serverState.port}"
@@ -265,6 +283,8 @@ fun DashboardScreen(
                                 },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = when (val s = state.serverState) {
@@ -272,7 +292,7 @@ fun DashboardScreen(
                                     else -> baseUrl
                                 },
                                 style = PocketMonoStyle,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -374,8 +394,11 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        FilledTonalButton(onClick = onRequestBatteryExempt) {
-                            Text("허용")
+                        FilledTonalButton(
+                            onClick = onRequestBatteryExempt,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Text("허용", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -395,15 +418,19 @@ fun DashboardScreen(
                 ) {
                     ExpressiveSectionHeader(
                         title = "활성 추론 모델",
-                        subtitle = state.loadedModel?.let {
+                        subtitle = loadedRealModel?.let {
                             "로드됨 · KV ${it.config.kvCacheType.name} · ${if (it.config.flashAttention) "FA ON" else "FA OFF"} · 캐시 ${it.kvCacheTokens} tok"
-                        } ?: "요청 시 자동 로드 (선택: $activeModelId)",
+                        } ?: if (selectedRealModelId != null) {
+                            "요청 시 자동 로드 (선택: $selectedRealModelId)"
+                        } else {
+                            "설치된 GGUF 모델 없음 · [모델] 탭에서 다운로드하세요"
+                        },
                         trailing = {
                             if (state.loadedModel != null) {
                                 TextButton(onClick = onClearKv) {
                                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("KV 비우기")
+                                    Text("KV 비우기", maxLines = 1, softWrap = false)
                                 }
                             }
                         },
@@ -420,25 +447,52 @@ fun DashboardScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        state.installedModels.forEach { model ->
-                            val selected = model.id == activeModelId
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSelectModel(model.id) },
-                                label = {
-                                    Text(
-                                        text = model.id,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
+                    if (realModels.isEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "아직 다운로드된 GGUF LLM 모델이 없습니다. [모델] 탭에서 Qwen3.5·Gemma 4 등을 내려받거나 기기 내 .gguf 파일을 가져오세요.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FilledTonalButton(
+                                    onClick = onOpenModelsTab,
+                                    shape = CircleShape,
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("모델 다운로드하러 가기", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            realModels.forEach { model ->
+                                val selected = model.id == selectedRealModelId
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectModel(model.id) },
+                                    label = {
+                                        Text(
+                                            text = model.id,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -460,7 +514,9 @@ fun DashboardScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ExpressiveMetricTile(
@@ -475,7 +531,9 @@ fun DashboardScreen(
                         icon = Icons.Rounded.Speed,
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                     ExpressiveMetricTile(
                         title = "가용 RAM · KV 재사용",
@@ -484,12 +542,16 @@ fun DashboardScreen(
                         icon = Icons.Rounded.Memory,
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ExpressiveMetricTile(
@@ -507,7 +569,9 @@ fun DashboardScreen(
                         } else {
                             MaterialTheme.colorScheme.onErrorContainer
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                     ExpressiveMetricTile(
                         title = "WakeLock · Shizuku",
@@ -520,7 +584,9 @@ fun DashboardScreen(
                         icon = if (state.shizukuState.boostApplied) Icons.Rounded.Shield else Icons.Rounded.Lock,
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                 }
             }
@@ -577,10 +643,10 @@ fun DashboardScreen(
         item {
             val snippetTabs = listOf("Ollama CLI", "cURL (/api/chat)", "Python Ollama", "OpenAI SDK")
             val snippetCode = when (selectedSnippetIdx) {
-                0 -> ClientSnippetGenerator.ollamaCli(baseUrl, activeModelId)
-                1 -> ClientSnippetGenerator.curlOllamaChat(baseUrl, activeModelId, apiKeyForSnippet)
-                2 -> ClientSnippetGenerator.pythonOllama(baseUrl, activeModelId, apiKeyForSnippet)
-                else -> ClientSnippetGenerator.pythonOpenAi(baseUrl, activeModelId, apiKeyForSnippet)
+                0 -> ClientSnippetGenerator.ollamaCli(baseUrl, snippetModelId)
+                1 -> ClientSnippetGenerator.curlOllamaChat(baseUrl, snippetModelId, apiKeyForSnippet)
+                2 -> ClientSnippetGenerator.pythonOllama(baseUrl, snippetModelId, apiKeyForSnippet)
+                else -> ClientSnippetGenerator.pythonOpenAi(baseUrl, snippetModelId, apiKeyForSnippet)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
