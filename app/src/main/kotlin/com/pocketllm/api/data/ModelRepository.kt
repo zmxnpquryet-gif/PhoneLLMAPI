@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
@@ -215,7 +216,7 @@ class ModelRepository(
                 }
             }
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Stops an in-flight download for [ollamaTag]. The partial `.part` file is kept so the next
@@ -366,7 +367,7 @@ class ModelRepository(
     private suspend fun runCatalogDownload(
         item: CatalogModel,
         emit: suspend (OllamaPullProgress) -> Unit,
-    ) {
+    ) = withContext(Dispatchers.IO) {
         val tag = item.ollamaTag
         ensureModelsDir()
         val target = safeModelFile(item.fileName)
@@ -379,7 +380,7 @@ class ModelRepository(
                 current + (tag to DownloadProgress(tag, item.fileName, size, size, 0L, "completed", null))
             }
             emit(OllamaPullProgress(status = "success", total = size, completed = size))
-            return
+            return@withContext
         }
         if (target.exists()) {
             // A leftover file without the GGUF header can never be loaded; replace it.
@@ -434,7 +435,12 @@ class ModelRepository(
             val request = requestBuilder.build()
 
             var restart = false
-            downloadClient.newCall(request).execute().use { response ->
+            val call = downloadClient.newCall(request)
+            val cancelHook = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause != null) call.cancel()
+            }
+            try {
+            call.execute().use { response ->
                 when {
                     response.code == 416 && existing > 0L && allowRestart -> {
                         // The partial file is at or past the remote size and unusable: start over.
@@ -489,6 +495,9 @@ class ModelRepository(
                         "Download failed for ${item.fileName}: HTTP ${response.code} ${response.message}",
                     )
                 }
+            }
+            } finally {
+                cancelHook.dispose()
             }
             if (restart) continue
         }
@@ -871,6 +880,8 @@ class ModelRepository(
     private fun inferFamily(fileName: String): String {
         val lower = fileName.lowercase()
         return when {
+            "embeddinggemma-2" in lower || "embeddinggemma2" in lower -> "EmbeddingGemma 2"
+            "qwen3-embedding" in lower -> "Qwen3-Embedding"
             "qwen3.5" in lower -> "Qwen3.5"
             "qwen3" in lower -> "Qwen3"
             "qwen2.5" in lower -> "Qwen2.5"
@@ -880,6 +891,13 @@ class ModelRepository(
             "gemma-3" in lower || "gemma3" in lower || "gemma_3" in lower -> "Gemma 3"
             "gemma-2" in lower || "gemma2" in lower -> "Gemma 2"
             "gemma" in lower -> "Gemma"
+            "lfm3" in lower -> "LFM3"
+            "exaone-4" in lower || "exaone4" in lower -> "EXAONE 4.0"
+            "exaone" in lower -> "EXAONE"
+            "granite-4" in lower || "granite4" in lower -> "Granite 4.2"
+            "granite" in lower -> "Granite"
+            "ministral-3" in lower || "ministral3" in lower -> "Ministral 3"
+            "ministral" in lower -> "Ministral"
             "deepseek-r1" in lower || "deepseek_r1" in lower -> "DeepSeek-R1"
             "deepseek" in lower -> "DeepSeek"
             "llama-3.2" in lower || "llama3.2" in lower -> "Llama 3.2"
@@ -908,8 +926,9 @@ class ModelRepository(
 
     private fun inferThinking(fileName: String): Boolean {
         val lower = fileName.lowercase()
-        return "qwen3" in lower || "deepseek-r1" in lower || "deepseek_r1" in lower ||
-            "gemma-4" in lower || "gemma4" in lower || "gemma_4" in lower || "thinking" in lower
+        return ("qwen3" in lower && "embed" !in lower) || "deepseek-r1" in lower || "deepseek_r1" in lower ||
+            "gemma-4" in lower || "gemma4" in lower || "gemma_4" in lower ||
+            "lfm3" in lower || "exaone-4" in lower || "exaone4" in lower || "thinking" in lower
     }
 
     private fun inferEmbedding(fileName: String): Boolean {

@@ -365,7 +365,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * banner. Per-tag progress itself is rendered from `state.downloads`.
      */
     fun downloadCatalogModel(item: CatalogModel) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 container.modelRepository.downloadCatalogModel(item).collect { progress ->
                     if (progress.status == "success") {
@@ -817,7 +817,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    val errorBody = runCatching { response.body?.string() }
+                    val errorBody = runCatching { response.body.string() }
                         .getOrNull()
                         ?.trim()
                         .orEmpty()
@@ -826,8 +826,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                             if (errorBody.isNotEmpty()) ": ${errorBody.take(400)}" else "",
                     )
                 }
-                val source = response.body?.source()
-                    ?: throw IOException("로컬 Ollama API 응답이 비어 있습니다.")
+                val source = response.body.source()
 
                 while (true) {
                     currentCoroutineContext().ensureActive()

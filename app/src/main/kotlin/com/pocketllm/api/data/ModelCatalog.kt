@@ -13,27 +13,11 @@ enum class ModelTier(val labelKo: String) {
 }
 
 /**
- * A single downloadable model from the curated catalog.
+ * A single downloadable model from the curated late-2026 mobile GGUF catalog.
  *
- * The metadata mirrors what Ollama-style clients need (`ollamaTag`, parameter size,
- * quantization, context length) and what the downloader needs (Hugging Face repo,
- * GGUF file name and a direct resolve URL).
- *
- * @property ollamaTag identifier used on the Ollama-compatible API (`name:tag`).
- * @property displayName human-friendly name shown in the UI.
- * @property repoId Hugging Face repository id (`owner/name`).
- * @property fileName GGUF file name inside the repository.
- * @property directDownloadUrl direct `resolve/main` download URL.
- * @property approxBytes approximate GGUF file size in bytes (used for memory/RAM hints).
- * @property paramSize parameter count label (for example `4B` or `E2B (2.3B)`).
- * @property quantization GGUF quantization label, always `Q4_K_M` for this catalog.
- * @property family model family name used for prompt-template defaults.
- * @property contextLength maximum context length advertised by the model.
- * @property minRamGb minimum device RAM in GB recommended for a comfortable run.
- * @property supportsThinking whether the model emits reasoning / thinking tokens.
- * @property isEmbeddingModel whether the model produces embeddings instead of text.
- * @property tier picker grouping.
- * @property descriptionKo one-line Korean description.
+ * Every entry points to a live, verified Hugging Face `resolve/main` GGUF artifact
+ * whose architecture is natively supported by upstream `llama.cpp` master (`1.2.0-dev` /
+ * `ggml 1.3.0`).
  */
 data class CatalogModel(
     val ollamaTag: String,
@@ -54,9 +38,12 @@ data class CatalogModel(
 )
 
 /**
- * Curated 2026 model catalog: 10 verified Hugging Face GGUF repositories sized for
- * mobile devices. Every entry is a Q4_K_M quantization so that it fits in phone RAM
- * alongside a reasonable KV cache.
+ * Curated 2026-12 mobile GGUF catalog: 12 verified Hugging Face GGUF models covering
+ * Qwen3.5 (0.8B/2B/4B/9B), Gemma 4 (E2B/E4B), LiquidAI LFM3 1.7B, LG EXAONE 4.0 1.2B,
+ * Mistral Ministral 3 3B, IBM Granite 4.2 3B, EmbeddingGemma 2, and Qwen3-Embedding 0.6B.
+ *
+ * Unsloth Dynamic 2.0 (`UD-Q4_K_XL`) is preferred where published for higher accuracy per byte
+ * than uniform Q4_K_M while keeping mobile RAM footprint tight.
  */
 object ModelCatalog {
 
@@ -65,223 +52,255 @@ object ModelCatalog {
     private fun hfUrl(repoId: String, fileName: String): String =
         "$HF_PREFIX/$repoId/resolve/main/$fileName"
 
-    /** Model 1: Qwen3.5 4B flagship with thinking and very long context. */
+    // -------------------------------------------------------------------------
+    // Flagship (8GB ~ 16GB RAM smartphones)
+    // -------------------------------------------------------------------------
+
     private val QWEN35_4B = CatalogModel(
         ollamaTag = "qwen3.5:4b",
         displayName = "Qwen3.5 4B",
         repoId = "unsloth/Qwen3.5-4B-GGUF",
-        fileName = "Qwen3.5-4B-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
-        approxBytes = 2740937888L,
+        fileName = "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+        directDownloadUrl = hfUrl("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-UD-Q4_K_XL.gguf"),
+        approxBytes = 2_912_109_728L,
         paramSize = "4B",
-        quantization = "Q4_K_M",
+        quantization = "UD-Q4_K_XL",
         family = "Qwen3.5",
-        contextLength = 262144,
+        contextLength = 262_144,
         minRamGb = 4.5,
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.FLAGSHIP,
-        descriptionKo = "Qwen3.5 4B 추론 모델. 262K 컨텍스트와 thinking을 지원하는 최신 플래그십.",
+        descriptionKo = "8~12GB 스마트폰 올라운더 1티어. Unsloth Dynamic 2.0 양자화, 262K 컨텍스트·Thinking·한국어 최상급.",
     )
 
-    /** Model 2: Gemma 4 E2B instruct flagship. */
     private val GEMMA4_E2B = CatalogModel(
         ollamaTag = "gemma4:e2b",
-        displayName = "Gemma 4 E2B",
+        displayName = "Gemma 4 E2B IT",
         repoId = "unsloth/gemma-4-E2B-it-GGUF",
-        fileName = "gemma-4-E2B-it-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl("unsloth/gemma-4-E2B-it-GGUF", "gemma-4-E2B-it-Q4_K_M.gguf"),
-        approxBytes = 3106738272L,
-        paramSize = "E2B (2.3B)",
-        quantization = "Q4_K_M",
+        fileName = "gemma-4-E2B-it-UD-Q4_K_XL.gguf",
+        directDownloadUrl = hfUrl("unsloth/gemma-4-E2B-it-GGUF", "gemma-4-E2B-it-UD-Q4_K_XL.gguf"),
+        approxBytes = 3_184_496_736L,
+        paramSize = "E2B (2.3B eff)",
+        quantization = "UD-Q4_K_XL",
         family = "Gemma 4",
-        contextLength = 131072,
+        contextLength = 131_072,
         minRamGb = 5.0,
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.FLAGSHIP,
-        descriptionKo = "Gemma 4 E2B instruct. 131K 컨텍스트와 thinking을 갖춘 구글 플래그십.",
+        descriptionKo = "구글 2026 온디바이스 전용 Gemma 4 E2B. 네이티브 system 역할, 128K 컨텍스트, Thinking·도구 호출 지원.",
     )
 
-    /** Model 3: Qwen3 1.7B sweet spot with thinking. */
-    private val QWEN3_17B = CatalogModel(
-        ollamaTag = "qwen3:1.7b",
-        displayName = "Qwen3 1.7B",
-        repoId = "unsloth/Qwen3-1.7B-GGUF",
-        fileName = "Qwen3-1.7B-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl("unsloth/Qwen3-1.7B-GGUF", "Qwen3-1.7B-Q4_K_M.gguf"),
-        approxBytes = 1107409472L,
+    private val GEMMA4_E4B = CatalogModel(
+        ollamaTag = "gemma4:e4b",
+        displayName = "Gemma 4 E4B IT",
+        repoId = "unsloth/gemma-4-E4B-it-GGUF",
+        fileName = "gemma-4-E4B-it-UD-Q4_K_XL.gguf",
+        directDownloadUrl = hfUrl("unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-UD-Q4_K_XL.gguf"),
+        approxBytes = 5_126_306_944L,
+        paramSize = "E4B (4.5B eff)",
+        quantization = "UD-Q4_K_XL",
+        family = "Gemma 4",
+        contextLength = 131_072,
+        minRamGb = 7.5,
+        supportsThinking = true,
+        isEmbeddingModel = false,
+        tier = ModelTier.FLAGSHIP,
+        descriptionKo = "12GB+ 플래그십 폰용 구글 Gemma 4 E4B. 고난도 추론·코딩·다국어 품질이 모바일 최상위권.",
+    )
+
+    private val QWEN35_9B = CatalogModel(
+        ollamaTag = "qwen3.5:9b",
+        displayName = "Qwen3.5 9B",
+        repoId = "unsloth/Qwen3.5-9B-GGUF",
+        fileName = "Qwen3.5-9B-UD-Q4_K_XL.gguf",
+        directDownloadUrl = hfUrl("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-UD-Q4_K_XL.gguf"),
+        approxBytes = 5_966_095_584L,
+        paramSize = "9B",
+        quantization = "UD-Q4_K_XL",
+        family = "Qwen3.5",
+        contextLength = 262_144,
+        minRamGb = 9.0,
+        supportsThinking = true,
+        isEmbeddingModel = false,
+        tier = ModelTier.FLAGSHIP,
+        descriptionKo = "16GB RAM 플래그십 스마트폰 끝판왕. Q4_0 KV 캐시 + Shizuku RAM 정리와 함께 사용 권장.",
+    )
+
+    // -------------------------------------------------------------------------
+    // Sweet-Spot (6GB ~ 8GB RAM daily drivers)
+    // -------------------------------------------------------------------------
+
+    private val QWEN35_2B = CatalogModel(
+        ollamaTag = "qwen3.5:2b",
+        displayName = "Qwen3.5 2B",
+        repoId = "unsloth/Qwen3.5-2B-GGUF",
+        fileName = "Qwen3.5-2B-UD-Q4_K_XL.gguf",
+        directDownloadUrl = hfUrl("unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-UD-Q4_K_XL.gguf"),
+        approxBytes = 1_339_752_704L,
+        paramSize = "2B",
+        quantization = "UD-Q4_K_XL",
+        family = "Qwen3.5",
+        contextLength = 262_144,
+        minRamGb = 2.5,
+        supportsThinking = true,
+        isEmbeddingModel = false,
+        tier = ModelTier.SWEET_SPOT,
+        descriptionKo = "1.3GB대 최강 데일리 모델. 빠른 생성 속도와 Thinking·한국어 성능을 균형 있게 확보.",
+    )
+
+    private val LFM3_17B = CatalogModel(
+        ollamaTag = "lfm3:1.7b",
+        displayName = "Liquid LFM3 1.7B",
+        repoId = "LiquidAI/LFM3-1.7B-GGUF",
+        fileName = "LFM3-1.7B-Q4_K_M.gguf",
+        directDownloadUrl = hfUrl("LiquidAI/LFM3-1.7B-GGUF", "LFM3-1.7B-Q4_K_M.gguf"),
+        approxBytes = 1_099_627_808L,
         paramSize = "1.7B",
         quantization = "Q4_K_M",
-        family = "Qwen3",
-        contextLength = 32768,
+        family = "LFM3",
+        contextLength = 262_144,
         minRamGb = 2.0,
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "1.7B급 Qwen3. thinking 지원과 2GB RAM으로 균형 잡힌 추천 모델.",
+        descriptionKo = "Liquid AI 2026 하이브리드 아키텍처. 모바일 CPU tok/s 압도적 최상위권 + 262K 컨텍스트.",
     )
 
-    /** Model 4: DeepSeek-R1 distill 1.5B. */
-    private val DEEPSEEK_R1_15B = CatalogModel(
-        ollamaTag = "deepseek-r1:1.5b",
-        displayName = "DeepSeek-R1 1.5B",
-        repoId = "bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF",
-        fileName = "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
+    private val MINISTRAL3_3B = CatalogModel(
+        ollamaTag = "ministral-3:3b",
+        displayName = "Ministral 3 3B",
+        repoId = "unsloth/Ministral-3-3B-Instruct-2512-GGUF",
+        fileName = "Ministral-3-3B-Instruct-2512-UD-Q4_K_XL.gguf",
         directDownloadUrl = hfUrl(
-            "bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF",
-            "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf",
+            "unsloth/Ministral-3-3B-Instruct-2512-GGUF",
+            "Ministral-3-3B-Instruct-2512-UD-Q4_K_XL.gguf",
         ),
-        approxBytes = 1117320800L,
-        paramSize = "1.5B",
-        quantization = "Q4_K_M",
-        family = "DeepSeek-R1",
-        contextLength = 131072,
-        minRamGb = 2.0,
-        supportsThinking = true,
-        isEmbeddingModel = false,
-        tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "DeepSeek-R1 추론을 Qwen 1.5B로 증류한 모델. 2GB RAM에서 긴 사고 과정을 제공.",
-    )
-
-    /** Model 5: Gemma 3 1B lightweight instruct. */
-    private val GEMMA3_1B = CatalogModel(
-        ollamaTag = "gemma3:1b",
-        displayName = "Gemma 3 1B",
-        repoId = "ggml-org/gemma-3-1b-it-GGUF",
-        fileName = "gemma-3-1b-it-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl("ggml-org/gemma-3-1b-it-GGUF", "gemma-3-1b-it-Q4_K_M.gguf"),
-        approxBytes = 806058240L,
-        paramSize = "1B",
-        quantization = "Q4_K_M",
-        family = "Gemma 3",
-        contextLength = 32768,
-        minRamGb = 1.5,
+        approxBytes = 2_191_963_424L,
+        paramSize = "3B",
+        quantization = "UD-Q4_K_XL",
+        family = "Ministral 3",
+        contextLength = 262_144,
+        minRamGb = 3.5,
         supportsThinking = false,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "Gemma 3 1B instruct. 1.5GB RAM 기기에서 빠른 일상 대화에 적합.",
+        descriptionKo = "Mistral 엣지 전용 Ministral 3 3B (Apache 2.0). 256K 컨텍스트와 JSON·도구 호출 안정성 우수.",
     )
 
-    /** Model 6: Llama 3.2 3B instruct. */
-    private val LLAMA32_3B = CatalogModel(
-        ollamaTag = "llama3.2:3b",
-        displayName = "Llama 3.2 3B",
-        repoId = "bartowski/Llama-3.2-3B-Instruct-GGUF",
-        fileName = "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl(
-            "bartowski/Llama-3.2-3B-Instruct-GGUF",
-            "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-        ),
-        approxBytes = 2019377696L,
+    private val GRANITE42_3B = CatalogModel(
+        ollamaTag = "granite4.2:3b",
+        displayName = "Granite 4.2 3B",
+        repoId = "ibm-granite/granite-4.2-3b-GGUF",
+        fileName = "granite-4.2-3b-Q4_K_M.gguf",
+        directDownloadUrl = hfUrl("ibm-granite/granite-4.2-3b-GGUF", "granite-4.2-3b-Q4_K_M.gguf"),
+        approxBytes = 2_244_011_552L,
         paramSize = "3B",
         quantization = "Q4_K_M",
-        family = "Llama 3.2",
-        contextLength = 131072,
-        minRamGb = 3.0,
+        family = "Granite 4.2",
+        contextLength = 131_072,
+        minRamGb = 3.5,
         supportsThinking = false,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "Llama 3.2 3B instruct. 131K 컨텍스트와 한국어·다국어 대화에 안정적.",
+        descriptionKo = "IBM 2026.08 하이브리드 Mamba2 3B SLM. 긴 컨텍스트에서도 KV 메모리 증가가 극도로 낮음.",
     )
 
-    /** Model 7: Gemma 3 4B instruct. */
-    private val GEMMA3_4B = CatalogModel(
-        ollamaTag = "gemma3:4b",
-        displayName = "Gemma 3 4B",
-        repoId = "bartowski/google_gemma-3-4b-it-GGUF",
-        fileName = "google_gemma-3-4b-it-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl(
-            "bartowski/google_gemma-3-4b-it-GGUF",
-            "google_gemma-3-4b-it-Q4_K_M.gguf",
-        ),
-        approxBytes = 2489758112L,
-        paramSize = "4B",
-        quantization = "Q4_K_M",
-        family = "Gemma 3",
-        contextLength = 131072,
-        minRamGb = 4.0,
-        supportsThinking = false,
-        isEmbeddingModel = false,
-        tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "Gemma 3 4B instruct. 4GB RAM에서 높은 품질의 멀티링구얼 대화를 제공.",
-    )
+    // -------------------------------------------------------------------------
+    // Ultra-Light (sub-1GB fast & Korean-specialized edge models)
+    // -------------------------------------------------------------------------
 
-    /** Model 8: Qwen3 0.6B ultra-light thinking model. */
-    private val QWEN3_06B = CatalogModel(
-        ollamaTag = "qwen3:0.6b",
-        displayName = "Qwen3 0.6B",
-        repoId = "unsloth/Qwen3-0.6B-GGUF",
-        fileName = "Qwen3-0.6B-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl("unsloth/Qwen3-0.6B-GGUF", "Qwen3-0.6B-Q4_K_M.gguf"),
-        approxBytes = 396705472L,
-        paramSize = "0.6B",
+    private val EXAONE4_12B = CatalogModel(
+        ollamaTag = "exaone4:1.2b",
+        displayName = "EXAONE 4.0 1.2B",
+        repoId = "LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF",
+        fileName = "EXAONE-4.0-1.2B-Q4_K_M.gguf",
+        directDownloadUrl = hfUrl("LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF", "EXAONE-4.0-1.2B-Q4_K_M.gguf"),
+        approxBytes = 812_437_792L,
+        paramSize = "1.2B",
         quantization = "Q4_K_M",
-        family = "Qwen3",
-        contextLength = 32768,
-        minRamGb = 1.0,
+        family = "EXAONE 4.0",
+        contextLength = 65_536,
+        minRamGb = 1.5,
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.ULTRA_LIGHT,
-        descriptionKo = "0.6B Qwen3. 1GB RAM에서도 thinking을 지원하는 초경량 모델.",
+        descriptionKo = "LG AI 연구원 공식 한국어 특화 하이브리드 추론 모델. 800MB급에서 최강 한국어 자연스러움.",
     )
 
-    /** Model 9: SmolLM2 360M ultra-light chat model. */
-    private val SMOLLM2_360M = CatalogModel(
-        ollamaTag = "smollm2:360m",
-        displayName = "SmolLM2 360M",
-        repoId = "bartowski/SmolLM2-360M-Instruct-GGUF",
-        fileName = "SmolLM2-360M-Instruct-Q4_K_M.gguf",
-        directDownloadUrl = hfUrl(
-            "bartowski/SmolLM2-360M-Instruct-GGUF",
-            "SmolLM2-360M-Instruct-Q4_K_M.gguf",
-        ),
-        approxBytes = 270590880L,
-        paramSize = "360M",
-        quantization = "Q4_K_M",
-        family = "SmolLM2",
-        contextLength = 8192,
-        minRamGb = 0.5,
-        supportsThinking = false,
+    private val QWEN35_08B = CatalogModel(
+        ollamaTag = "qwen3.5:0.8b",
+        displayName = "Qwen3.5 0.8B",
+        repoId = "unsloth/Qwen3.5-0.8B-GGUF",
+        fileName = "Qwen3.5-0.8B-UD-Q4_K_XL.gguf",
+        directDownloadUrl = hfUrl("unsloth/Qwen3.5-0.8B-GGUF", "Qwen3.5-0.8B-UD-Q4_K_XL.gguf"),
+        approxBytes = 558_772_480L,
+        paramSize = "0.8B",
+        quantization = "UD-Q4_K_XL",
+        family = "Qwen3.5",
+        contextLength = 262_144,
+        minRamGb = 1.2,
+        supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.ULTRA_LIGHT,
-        descriptionKo = "360M SmolLM2 instruct. 0.5GB RAM으로도 돌아가는 가장 가벼운 채팅 모델.",
+        descriptionKo = "550MB 초경량 Qwen3.5. 저사양 기기·초저지연 API 테스트용으로도 Thinking과 다국어 지원.",
     )
 
-    /** Model 10: Nomic Embed Text v1.5 embedding model. */
-    private val NOMIC_EMBED = CatalogModel(
-        ollamaTag = "nomic-embed-text:v1.5",
-        displayName = "Nomic Embed Text v1.5",
-        repoId = "nomic-ai/nomic-embed-text-v1.5-GGUF",
-        fileName = "nomic-embed-text-v1.5.Q4_K_M.gguf",
-        directDownloadUrl = hfUrl(
-            "nomic-ai/nomic-embed-text-v1.5-GGUF",
-            "nomic-embed-text-v1.5.Q4_K_M.gguf",
-        ),
-        approxBytes = 84106624L,
-        paramSize = "137M",
-        quantization = "Q4_K_M",
-        family = "Nomic Embed",
-        contextLength = 8192,
-        minRamGb = 0.2,
+    // -------------------------------------------------------------------------
+    // Embeddings (2026 SOTA multilingual RAG via /api/embed & /v1/embeddings)
+    // -------------------------------------------------------------------------
+
+    private val EMBEDDING_GEMMA2 = CatalogModel(
+        ollamaTag = "embeddinggemma2",
+        displayName = "EmbeddingGemma 2",
+        repoId = "ggml-org/embeddinggemma-2-GGUF",
+        fileName = "embeddinggemma-2-Q8_0.gguf",
+        directDownloadUrl = hfUrl("ggml-org/embeddinggemma-2-GGUF", "embeddinggemma-2-Q8_0.gguf"),
+        approxBytes = 309_855_456L,
+        paramSize = "300M",
+        quantization = "Q8_0",
+        family = "EmbeddingGemma 2",
+        contextLength = 8_192,
+        minRamGb = 0.6,
         supportsThinking = false,
         isEmbeddingModel = true,
         tier = ModelTier.EMBEDDING,
-        descriptionKo = "137M Nomic 임베딩 모델. RAG·문서 검색용 8192 컨텍스트 임베딩을 생성.",
+        descriptionKo = "구글 2026 차세대 초경량 다국어 임베딩 (Q8_0). 300MB로 빠른 온디바이스 RAG 벡터 생성.",
     )
 
-    /** Every catalog entry, in picker order. */
+    private val QWEN3_EMBEDDING_06B = CatalogModel(
+        ollamaTag = "qwen3-embedding:0.6b",
+        displayName = "Qwen3 Embedding 0.6B",
+        repoId = "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        fileName = "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        directDownloadUrl = hfUrl("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf"),
+        approxBytes = 639_150_592L,
+        paramSize = "0.6B",
+        quantization = "Q8_0",
+        family = "Qwen3-Embedding",
+        contextLength = 32_768,
+        minRamGb = 1.2,
+        supportsThinking = false,
+        isEmbeddingModel = true,
+        tier = ModelTier.EMBEDDING,
+        descriptionKo = "한국어 포함 100+ 언어 MTEB 최상위권 임베딩 (Q8_0, 32K 컨텍스트). 고품질 RAG용.",
+    )
+
+    /** Every catalog entry, ordered by real-world 2026 mobile appeal. */
     val all: List<CatalogModel> = listOf(
         QWEN35_4B,
         GEMMA4_E2B,
-        QWEN3_17B,
-        DEEPSEEK_R1_15B,
-        GEMMA3_1B,
-        LLAMA32_3B,
-        GEMMA3_4B,
-        QWEN3_06B,
-        SMOLLM2_360M,
-        NOMIC_EMBED,
+        GEMMA4_E4B,
+        QWEN35_9B,
+        QWEN35_2B,
+        LFM3_17B,
+        MINISTRAL3_3B,
+        GRANITE42_3B,
+        EXAONE4_12B,
+        QWEN35_08B,
+        EMBEDDING_GEMMA2,
+        QWEN3_EMBEDDING_06B,
     )
 
     /** Alias of [all] for UI code that refers to the catalog as `ModelCatalog.models`. */
@@ -296,8 +315,8 @@ object ModelCatalog {
         byFileName[fileName.trim().lowercase()]
 
     /**
-     * Resolves [query] against the catalog. Accepts an Ollama tag (`qwen3:1.7b`), a tag
-     * without the explicit variant (`qwen3`, `nomic-embed-text`), the `:latest` alias,
+     * Resolves [query] against the catalog. Accepts an Ollama tag (`qwen3.5:4b`), a tag
+     * without the explicit variant (`qwen3.5`, `gemma4`, `exaone4`), the `:latest` alias,
      * a display name, the GGUF file name or the Hugging Face repo id. Matching is
      * case-insensitive and ignores a trailing `.gguf`.
      */
@@ -308,7 +327,6 @@ object ModelCatalog {
         byTag[normalized]?.let { return it }
         byTag[normalized.removeSuffix(":latest")]?.let { return it }
 
-        // Bare family name without a variant: pick the first catalog entry for that base.
         if (':' !in normalized) {
             all.firstOrNull { it.ollamaTag.substringBefore(':').lowercase() == normalized }
                 ?.let { return it }

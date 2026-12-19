@@ -63,7 +63,7 @@ cd PhoneLLMAPI
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 # PC에서 같은 Wi-Fi 스마트폰을 Ollama 서버로 호출
-OLLAMA_HOST=http://<스마트폰_IP>:11434 ollama run qwen3:1.7b
+OLLAMA_HOST=http://<스마트폰_IP>:11434 ollama run qwen3.5:4b
 
 # cURL 테스트 (GGUF 다운로드 전에도 내장 진단 모델로 즉시 테스트 가능)
 curl http://<스마트폰_IP>:11434/api/chat \

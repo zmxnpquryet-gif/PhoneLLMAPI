@@ -9,6 +9,9 @@ enum class PromptFormat {
     LLAMA3,
     DEEPSEEK,
     GEMMA,
+    GEMMA4,
+    EXAONE,
+    GRANITE,
     MISTRAL,
     PLAIN,
 }
@@ -74,7 +77,10 @@ object PromptTemplateEngine {
             template.contains("<｜User｜>") ||
             template.contains("<｜Assistant｜>") ||
             template.contains("<｜end▁of▁sentence｜>") -> PromptFormat.DEEPSEEK
+        template.contains("<|turn>") || template.contains("<turn|>") -> PromptFormat.GEMMA4
         template.contains("<start_of_turn>") || template.contains("<end_of_turn>") -> PromptFormat.GEMMA
+        template.contains("[|user|]") || template.contains("[|endofturn|]") -> PromptFormat.EXAONE
+        template.contains("<|start_of_role|>") -> PromptFormat.GRANITE
         template.contains("[INST]") -> PromptFormat.MISTRAL
         else -> null
     }
@@ -93,9 +99,13 @@ object PromptTemplateEngine {
         }
 
         return when {
-            lower.contains("qwen") || lower.contains("smol") -> PromptFormat.CHATML
+            lower.contains("qwen") || lower.contains("smol") || lower.contains("lfm3") || lower.contains("lfm2") ->
+                PromptFormat.CHATML
             lower.contains("deepseek") -> PromptFormat.DEEPSEEK
+            lower.contains("gemma4") || lower.contains("gemma-4") || lower.contains("gemma_4") -> PromptFormat.GEMMA4
             lower.contains("gemma") -> PromptFormat.GEMMA
+            lower.contains("exaone") -> PromptFormat.EXAONE
+            lower.contains("granite") -> PromptFormat.GRANITE
             lower.contains("llama-3") || lower.contains("llama3") || lower.contains("llama_3") ->
                 PromptFormat.LLAMA3
             lower.contains("mistral") || lower.contains("ministral") || lower.contains("mixtral") ->
@@ -107,9 +117,12 @@ object PromptTemplateEngine {
     private fun formatFromArchitecture(architecture: String?): PromptFormat? {
         val arch = architecture?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
         return when {
-            arch.contains("qwen") || arch.contains("smol") -> PromptFormat.CHATML
+            arch.contains("qwen") || arch.contains("smol") || arch.contains("lfm") -> PromptFormat.CHATML
             arch.contains("deepseek") -> PromptFormat.DEEPSEEK
+            arch.contains("gemma4") -> PromptFormat.GEMMA4
             arch.contains("gemma") -> PromptFormat.GEMMA
+            arch.contains("exaone") -> PromptFormat.EXAONE
+            arch.contains("granite") -> PromptFormat.GRANITE
             arch.contains("llama") -> PromptFormat.LLAMA3
             arch.contains("mistral") || arch.contains("mixtral") -> PromptFormat.MISTRAL
             else -> null
@@ -126,6 +139,9 @@ object PromptTemplateEngine {
         PromptFormat.LLAMA3 -> listOf("<|eot_id|>", "<|end_of_text|>")
         PromptFormat.DEEPSEEK -> listOf("<｜end▁of▁sentence｜>", "<|end_of_sentence|>")
         PromptFormat.GEMMA -> listOf("<end_of_turn>", "<eos>")
+        PromptFormat.GEMMA4 -> listOf("<turn|>", "<eos>")
+        PromptFormat.EXAONE -> listOf("[|endofturn|]")
+        PromptFormat.GRANITE -> listOf("<|end_of_text|>")
         PromptFormat.MISTRAL -> listOf("</s>")
         PromptFormat.PLAIN -> listOf("\nUser:", "\nHuman:")
     }
@@ -156,6 +172,9 @@ object PromptTemplateEngine {
         PromptFormat.LLAMA3 -> renderLlama3(messages, addGenerationPrompt, includeBos)
         PromptFormat.DEEPSEEK -> renderDeepseek(messages, addGenerationPrompt, includeBos, enableThinking)
         PromptFormat.GEMMA -> renderGemma(messages, addGenerationPrompt, includeBos)
+        PromptFormat.GEMMA4 -> renderGemma4(messages, addGenerationPrompt, includeBos, enableThinking)
+        PromptFormat.EXAONE -> renderExaone(messages, addGenerationPrompt, enableThinking)
+        PromptFormat.GRANITE -> renderGranite(messages, addGenerationPrompt)
         PromptFormat.MISTRAL -> renderMistral(messages, addGenerationPrompt, includeBos)
         PromptFormat.PLAIN -> renderPlain(messages, addGenerationPrompt)
     }
@@ -287,6 +306,75 @@ object PromptTemplateEngine {
         }
         if (addGenerationPrompt) {
             sb.append("<start_of_turn>model\n")
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Gemma 4 format (`<|turn>role\n...<turn|>\n`). Unlike Gemma 2/3, Gemma 4 supports a native
+     * `system` role and optional `<|thought>` thinking block.
+     */
+    private fun renderGemma4(
+        messages: List<PromptMessage>,
+        addGenerationPrompt: Boolean,
+        includeBos: Boolean,
+        enableThinking: Boolean,
+    ): String {
+        val sb = StringBuilder()
+        if (includeBos) sb.append("<bos>")
+        for (message in messages) {
+            val role = when (normalizeRole(message.role)) {
+                "system" -> "system"
+                "assistant" -> "model"
+                else -> "user"
+            }
+            sb.append("<|turn>").append(role).append('\n')
+            sb.append(message.content)
+            sb.append("<turn|>\n")
+        }
+        if (addGenerationPrompt) {
+            sb.append("<|turn>model\n")
+            if (enableThinking) {
+                sb.append("<|thought>\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    /** LG AI Research EXAONE 4.0 format (`[|role|]\n...[|endofturn|]\n`). */
+    private fun renderExaone(
+        messages: List<PromptMessage>,
+        addGenerationPrompt: Boolean,
+        enableThinking: Boolean,
+    ): String {
+        val sb = StringBuilder()
+        for (message in messages) {
+            sb.append("[|").append(normalizeRole(message.role)).append("|]\n")
+            sb.append(message.content)
+            sb.append("[|endofturn|]\n")
+        }
+        if (addGenerationPrompt) {
+            sb.append("[|assistant|]\n")
+            if (enableThinking) {
+                sb.append("<think>\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    /** IBM Granite 4.x chat format (`<|start_of_role|>role<|end_of_role|>...<|end_of_text|>\n`). */
+    private fun renderGranite(
+        messages: List<PromptMessage>,
+        addGenerationPrompt: Boolean,
+    ): String {
+        val sb = StringBuilder()
+        for (message in messages) {
+            sb.append("<|start_of_role|>").append(normalizeRole(message.role)).append("<|end_of_role|>")
+            sb.append(message.content)
+            sb.append("<|end_of_text|>\n")
+        }
+        if (addGenerationPrompt) {
+            sb.append("<|start_of_role|>assistant<|end_of_role|>")
         }
         return sb.toString()
     }

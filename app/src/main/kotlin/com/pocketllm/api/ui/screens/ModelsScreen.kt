@@ -165,7 +165,7 @@ fun ModelsScreen(
             Spacer(Modifier.height(4.dp))
             ExpressiveSectionHeader(
                 title = "2026 모바일 GGUF 카탈로그",
-                subtitle = "2026-12-18 검증 · Hugging Face 직접 이어받기 & Ollama 태그 자동 등록",
+                subtitle = "2026-12 최신 1티어 · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · Ministral 3 · Granite 4.2",
             )
         }
 

@@ -774,8 +774,14 @@ class ProtocolSuiteTest {
     @Test
     fun promptFormatDetectionFromModelId() {
         assertEquals(PromptFormat.CHATML, PromptTemplateEngine.detectFormat("qwen3:1.7b"))
+        assertEquals(PromptFormat.CHATML, PromptTemplateEngine.detectFormat("qwen3.5:4b"))
+        assertEquals(PromptFormat.CHATML, PromptTemplateEngine.detectFormat("lfm3:1.7b"))
         assertEquals(PromptFormat.DEEPSEEK, PromptTemplateEngine.detectFormat("deepseek-r1:1.5b"))
-        assertEquals(PromptFormat.GEMMA, PromptTemplateEngine.detectFormat("gemma4:e2b"))
+        assertEquals(PromptFormat.GEMMA4, PromptTemplateEngine.detectFormat("gemma4:e2b"))
+        assertEquals(PromptFormat.GEMMA4, PromptTemplateEngine.detectFormat("gemma4:e4b"))
+        assertEquals(PromptFormat.EXAONE, PromptTemplateEngine.detectFormat("exaone4:1.2b"))
+        assertEquals(PromptFormat.GRANITE, PromptTemplateEngine.detectFormat("granite4.2:3b"))
+        assertEquals(PromptFormat.MISTRAL, PromptTemplateEngine.detectFormat("ministral-3:3b"))
         assertEquals(PromptFormat.GEMMA, PromptTemplateEngine.detectFormat("gemma3:1b"))
         assertEquals(PromptFormat.LLAMA3, PromptTemplateEngine.detectFormat("llama3.2:3b"))
         assertEquals(PromptFormat.MISTRAL, PromptTemplateEngine.detectFormat("mistral"))
