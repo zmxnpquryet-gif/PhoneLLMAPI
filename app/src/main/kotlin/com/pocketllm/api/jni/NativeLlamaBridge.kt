@@ -81,6 +81,17 @@ class NativeLlamaBridge : LlamaBridge {
             null
         }
         if (fields == null || fields.size < 9) return NativeModelMetadata()
+        val decisionTemps = if (fields.size >= 12 && fields[11].isNotBlank()) {
+            fields[11].split(';').mapNotNull { entry ->
+                val eq = entry.indexOf('=')
+                if (eq <= 0 || eq >= entry.length - 1) return@mapNotNull null
+                val k = entry.substring(0, eq).trim()
+                val v = entry.substring(eq + 1).trim().toFloatOrNull() ?: return@mapNotNull null
+                if (k.isEmpty() || !v.isFinite() || v <= 0f) null else k to v
+            }.toMap()
+        } else {
+            emptyMap()
+        }
         return NativeModelMetadata(
             vocabSize = fields[0].toIntOrNull() ?: 0,
             trainContextLength = fields[1].toIntOrNull() ?: 4096,
@@ -91,6 +102,12 @@ class NativeLlamaBridge : LlamaBridge {
             chatTemplate = fields[6].takeIf { it.isNotBlank() },
             architecture = fields[7].takeIf { it.isNotBlank() },
             description = fields[8].takeIf { it.isNotBlank() },
+            decisionType = fields.getOrNull(9)?.takeIf { it.isNotBlank() },
+            decisionMaxHeadTokens = fields.getOrNull(10)?.toIntOrNull() ?: 0,
+            decisionTemperatures = decisionTemps,
+            decisionBosToken = fields.getOrNull(12)?.takeIf { it.isNotBlank() },
+            decisionSepToken = fields.getOrNull(13)?.takeIf { it.isNotBlank() },
+            decisionMaskToken = fields.getOrNull(14)?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -166,6 +183,10 @@ class NativeLlamaBridge : LlamaBridge {
                 frequencyPenalty = params.frequencyPenalty,
                 seed = params.seed,
                 jsonMode = params.jsonMode,
+                thinkingBudget = params.thinkingBudgetTokens,
+                thinkStartUtf8 = params.thinkingStartTag.toByteArray(Charsets.UTF_8),
+                thinkEndUtf8 = params.thinkingEndTag.toByteArray(Charsets.UTF_8),
+                startsInsideThinking = params.startsInsideThinking,
                 callback = callback,
             )
         } catch (_: Throwable) {
@@ -196,6 +217,35 @@ class NativeLlamaBridge : LlamaBridge {
         if (!nativeLoaded || handle == 0L || textUtf8.isEmpty()) return FloatArray(0)
         return try {
             nativeEmbed(handle, textUtf8) ?: FloatArray(0)
+        } catch (_: Throwable) {
+            FloatArray(0)
+        }
+    }
+
+    override fun scoreNextTokenLogits(
+        handle: Long,
+        promptUtf8: ByteArray,
+        labelCandidates: Array<String>,
+    ): FloatArray {
+        if (!nativeLoaded || handle == 0L || promptUtf8.isEmpty() || labelCandidates.isEmpty()) {
+            return FloatArray(0)
+        }
+        return try {
+            nativeScoreNextTokenLogits(handle, promptUtf8, labelCandidates) ?: FloatArray(0)
+        } catch (_: Throwable) {
+            FloatArray(0)
+        }
+    }
+
+    override fun scoreMarkerEmbeddings(
+        handle: Long,
+        promptUtf8: ByteArray,
+        columnIndex: Int,
+        maxHeadTokens: Int,
+    ): FloatArray {
+        if (!nativeLoaded || handle == 0L || promptUtf8.isEmpty()) return FloatArray(0)
+        return try {
+            nativeScoreMarkerEmbeddings(handle, promptUtf8, columnIndex, maxHeadTokens) ?: FloatArray(0)
         } catch (_: Throwable) {
             FloatArray(0)
         }
@@ -278,10 +328,27 @@ class NativeLlamaBridge : LlamaBridge {
         frequencyPenalty: Float,
         seed: Int,
         jsonMode: Boolean,
+        thinkingBudget: Int,
+        thinkStartUtf8: ByteArray?,
+        thinkEndUtf8: ByteArray?,
+        startsInsideThinking: Boolean,
         callback: NativeTokenCallback,
     ): LongArray?
 
     private external fun nativeCancel(handle: Long)
 
     private external fun nativeEmbed(handle: Long, textUtf8: ByteArray): FloatArray?
+
+    private external fun nativeScoreNextTokenLogits(
+        handle: Long,
+        promptUtf8: ByteArray,
+        labelCandidates: Array<String>,
+    ): FloatArray?
+
+    private external fun nativeScoreMarkerEmbeddings(
+        handle: Long,
+        promptUtf8: ByteArray,
+        columnIndex: Int,
+        maxHeadTokens: Int,
+    ): FloatArray?
 }

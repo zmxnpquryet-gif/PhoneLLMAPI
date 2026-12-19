@@ -823,8 +823,36 @@ void ensureGgmlBackendsLoaded(const std::string& lib_dir) {
     std::call_once(backend_once, []() { llama_backend_init(); });
 }
 
-std::array<std::string, 9> collectModelMetadata(LlamaSession* session) {
-    std::array<std::string, 9> fields{};
+std::string tokenToSpecialPiece(const llama_vocab* vocab, llama_token token) {
+    if (vocab == nullptr || token == LLAMA_TOKEN_NULL) {
+        return {};
+    }
+    char buf[128] = {};
+    const int32_t n = llama_token_to_piece(vocab, token, buf, static_cast<int32_t>(sizeof(buf)), 0, true);
+    if (n > 0 && n <= static_cast<int32_t>(sizeof(buf))) {
+        return std::string(buf, static_cast<size_t>(n));
+    }
+    return {};
+}
+
+std::string readModelDecisionType(const llama_model* model) {
+    if (model == nullptr) return {};
+    char arch_buf[128] = {};
+    if (llama_model_meta_val_str(model, "general.architecture", arch_buf, sizeof(arch_buf)) < 0) {
+        return {};
+    }
+    arch_buf[sizeof(arch_buf) - 1] = '\0';
+    const std::string key = std::string(arch_buf) + ".decision.type";
+    char type_buf[128] = {};
+    if (llama_model_meta_val_str(model, key.c_str(), type_buf, sizeof(type_buf)) < 0) {
+        return {};
+    }
+    type_buf[sizeof(type_buf) - 1] = '\0';
+    return std::string(type_buf);
+}
+
+std::array<std::string, 15> collectModelMetadata(LlamaSession* session) {
+    std::array<std::string, 15> fields{};
     if (session == nullptr || session->model == nullptr) {
         return fields;
     }
@@ -852,6 +880,48 @@ std::array<std::string, 9> collectModelMetadata(LlamaSession* session) {
     if (llama_model_desc(model, desc_buf, sizeof(desc_buf)) > 0) {
         desc_buf[sizeof(desc_buf) - 1] = '\0';
         fields[8] = desc_buf;
+    }
+
+    const std::string arch = fields[7];
+    const std::string decision_type = readModelDecisionType(model);
+    fields[9] = decision_type;
+    if (!arch.empty()) {
+        char val_buf[128] = {};
+        const std::string head_key = arch + ".decision.max_head_tokens";
+        if (llama_model_meta_val_str(model, head_key.c_str(), val_buf, sizeof(val_buf)) >= 0) {
+            val_buf[sizeof(val_buf) - 1] = '\0';
+            fields[10] = val_buf;
+        }
+        const std::string temp_prefix = arch + ".decision.temperature.";
+        std::string temps;
+        const int32_t meta_count = llama_model_meta_count(model);
+        for (int32_t i = 0; i < meta_count; ++i) {
+            char key_buf[256] = {};
+            char tval_buf[64] = {};
+            if (llama_model_meta_key_by_index(model, i, key_buf, sizeof(key_buf)) < 0) {
+                continue;
+            }
+            key_buf[sizeof(key_buf) - 1] = '\0';
+            const std::string k(key_buf);
+            if (k.size() <= temp_prefix.size() || k.compare(0, temp_prefix.size(), temp_prefix) != 0) {
+                continue;
+            }
+            if (llama_model_meta_val_str_by_index(model, i, tval_buf, sizeof(tval_buf)) < 0) {
+                continue;
+            }
+            tval_buf[sizeof(tval_buf) - 1] = '\0';
+            if (!temps.empty()) temps.push_back(';');
+            temps.append(k.substr(temp_prefix.size()));
+            temps.push_back('=');
+            temps.append(tval_buf);
+        }
+        fields[11] = temps;
+    }
+    if (vocab != nullptr) {
+        fields[12] = tokenToSpecialPiece(vocab, llama_vocab_bos(vocab));
+        const llama_token sep_tok = llama_vocab_sep(vocab);
+        fields[13] = tokenToSpecialPiece(vocab, sep_tok != LLAMA_TOKEN_NULL ? sep_tok : llama_vocab_eos(vocab));
+        fields[14] = tokenToSpecialPiece(vocab, llama_vocab_mask(vocab));
     }
     return fields;
 }
@@ -927,6 +997,15 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     session->embeddings_enabled = embeddings_enabled == JNI_TRUE;
     session->cancel_flag.store(false, std::memory_order_release);
 
+    // Encoder/marker System One decision models (e.g. Laya, Julia-1, Kev) read per-token
+    // embeddings with LLAMA_POOLING_TYPE_NONE. Enable that automatically from GGUF metadata.
+    const std::string decision_type = readModelDecisionType(model);
+    const bool is_marker_decision =
+        decision_type == "laya" || decision_type == "kev" || decision_type == "lfm2-d1-omni";
+    if (is_marker_decision) {
+        session->embeddings_enabled = true;
+    }
+
     const ggml_type requested_kv = kvTypeFromCode(kv_cache_type);
     const bool wants_flash = flash_attn == JNI_TRUE;
 
@@ -970,6 +1049,13 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
             req_ubatch = req_ctx;
         }
     }
+    if (is_marker_decision) {
+        const int32_t target_batch = req_ctx > 0 ? std::min<int32_t>(req_ctx, 2048) : 2048;
+        if (req_batch < target_batch) {
+            req_batch = target_batch;
+        }
+        req_ubatch = req_batch;
+    }
     if (req_batch < 1) {
         req_batch = 1;
     }
@@ -992,6 +1078,9 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
         ctx_params.n_threads = req_decode_threads;
         ctx_params.n_threads_batch = req_prefill_threads;
         ctx_params.embeddings = session->embeddings_enabled;
+        if (is_marker_decision) {
+            ctx_params.pooling_type = LLAMA_POOLING_TYPE_NONE;
+        }
         ctx_params.no_perf = true;
         ctx_params.flash_attn_type = fa_stages[stage];
         ctx_params.type_k = kv_stages[stage];
@@ -1062,7 +1151,7 @@ JNIEXPORT void JNICALL JNI_FN(nativeUnloadModel)(JNIEnv* /*env*/, jobject /*thiz
 
 JNIEXPORT jobjectArray JNICALL JNI_FN(nativeGetModelMetadata)(JNIEnv* env, jobject /*thiz*/,
                                                               jlong handle) {
-    const std::array<std::string, 9> fields = collectModelMetadata(asSession(handle));
+    const std::array<std::string, 15> fields = collectModelMetadata(asSession(handle));
     jclass string_class = env->FindClass("java/lang/String");
     if (string_class == nullptr) {
         return nullptr;
@@ -1195,7 +1284,8 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jbyteArray prompt_utf8, jint max_tokens,
     jfloat temperature, jfloat top_p, jint top_k, jfloat min_p, jfloat repeat_penalty,
     jint repeat_last_n, jfloat presence_penalty, jfloat frequency_penalty, jint seed,
-    jboolean json_mode, jobject callback) {
+    jboolean json_mode, jint thinking_budget, jbyteArray think_start_utf8,
+    jbyteArray think_end_utf8, jboolean starts_inside_thinking, jobject callback) {
     auto makeStats = [env](int64_t prompt_tokens, int64_t completion_tokens,
                            int64_t kv_reused, int64_t prompt_ns, int64_t eval_ns, bool eog,
                            bool cancelled) -> jlongArray {
@@ -1554,6 +1644,27 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
     const int64_t eval_start_ns = prompt_end_ns;
     int64_t eval_end_ns = eval_start_ns;
 
+    std::string think_start_tag = "<think>";
+    std::string think_end_tag = "</think>";
+    if (think_start_utf8 != nullptr) {
+        std::string tmp;
+        if (readByteArray(env, think_start_utf8, tmp) && !tmp.empty()) {
+            think_start_tag = std::move(tmp);
+        }
+    }
+    if (think_end_utf8 != nullptr) {
+        std::string tmp;
+        if (readByteArray(env, think_end_utf8, tmp) && !tmp.empty()) {
+            think_end_tag = std::move(tmp);
+        }
+    }
+    bool inside_thinking = (starts_inside_thinking == JNI_TRUE);
+    bool thinking_closed = false;
+    int32_t thinking_tokens_used = 0;
+    std::string tag_window;
+    const size_t tag_window_cap =
+        std::max<size_t>(64, std::max(think_start_tag.size(), think_end_tag.size()) * 2 + 8);
+
     if (chain != nullptr) {
         for (int32_t step = 0; step < max_tokens; ++step) {
             if (session->cancel_flag.load(std::memory_order_acquire)) {
@@ -1587,6 +1698,28 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
                     // Callback returned false or threw; emitBytes has recorded which.
                     break;
                 }
+                tag_window.append(piece);
+                if (tag_window.size() > tag_window_cap) {
+                    tag_window.erase(0, tag_window.size() - tag_window_cap);
+                }
+                if (!inside_thinking && !thinking_closed &&
+                    tag_window.find(think_start_tag) != std::string::npos) {
+                    inside_thinking = true;
+                    tag_window.clear();
+                } else if (inside_thinking &&
+                           tag_window.find(think_end_tag) != std::string::npos) {
+                    inside_thinking = false;
+                    thinking_closed = true;
+                    tag_window.clear();
+                }
+            }
+
+            bool force_close_thinking = false;
+            if (thinking_budget > 0 && inside_thinking && !thinking_closed) {
+                ++thinking_tokens_used;
+                if (thinking_tokens_used >= thinking_budget) {
+                    force_close_thinking = true;
+                }
             }
 
             // Feed the generated token back for the next step unless cancellation or a full
@@ -1606,15 +1739,45 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
             affinity.repin(session->big_core_mask.load(std::memory_order_acquire));
             syncThreads();
 
-            llama_batch_ext_clear(batch);
-            const int32_t idx = llama_batch_ext_add_token(batch, 0, id);
-            if (idx < 0) {
-                failed = true;
-                break;
+            std::vector<llama_token> step_tokens;
+            step_tokens.push_back(id);
+            if (force_close_thinking) {
+                const std::string close_seq = "\n" + think_end_tag + "\n";
+                std::vector<llama_token> close_tokens;
+                if (tokenizeUtf8(vocab, close_seq, false, true, close_tokens) &&
+                    !close_tokens.empty()) {
+                    holdback.append(close_seq);
+                    if (!flushCompleteHoldback()) {
+                        break;
+                    }
+                    for (llama_token ct : close_tokens) {
+                        if (cached.size() + step_tokens.size() < static_cast<size_t>(n_ctx)) {
+                            step_tokens.push_back(ct);
+                        }
+                    }
+                    inside_thinking = false;
+                    thinking_closed = true;
+                    tag_window.clear();
+                }
             }
-            const llama_pos pos = static_cast<llama_pos>(cached.size());
-            if (!llama_batch_ext_set_pos(batch, idx, &pos) ||
-                !llama_batch_ext_set_output_logits(batch, idx, true)) {
+
+            llama_batch_ext_clear(batch);
+            bool step_build_ok = true;
+            for (size_t si = 0; si < step_tokens.size(); ++si) {
+                const int32_t idx = llama_batch_ext_add_token(batch, 0, step_tokens[si]);
+                if (idx < 0) {
+                    step_build_ok = false;
+                    break;
+                }
+                const llama_pos pos = static_cast<llama_pos>(cached.size() + si);
+                const bool need_logits = (si + 1 == step_tokens.size());
+                if (!llama_batch_ext_set_pos(batch, idx, &pos) ||
+                    (need_logits && !llama_batch_ext_set_output_logits(batch, idx, true))) {
+                    step_build_ok = false;
+                    break;
+                }
+            }
+            if (!step_build_ok) {
                 failed = true;
                 break;
             }
@@ -1634,7 +1797,7 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
                 cached.clear();
                 break;
             }
-            cached.push_back(id);
+            cached.insert(cached.end(), step_tokens.begin(), step_tokens.end());
         }
 
         eval_end_ns = nowNs();
@@ -1862,6 +2025,267 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeEmbed)(JNIEnv* env, jobject /*thiz*/,
         return emptyFloatArray(env);
     }
     return result;
+}
+
+JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreNextTokenLogits)(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jbyteArray prompt_utf8,
+    jobjectArray label_candidates) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
+        session->vocab == nullptr || session->batch == nullptr || label_candidates == nullptr) {
+        return emptyFloatArray(env);
+    }
+
+    const llama_vocab* vocab = session->vocab;
+    llama_context* ctx = session->ctx;
+    llama_batch_ext* batch = session->batch;
+    session->cancel_flag.store(false, std::memory_order_release);
+
+    const int32_t decode_threads = std::max<int32_t>(1, session->decode_threads.load(std::memory_order_acquire));
+    const int32_t prefill_threads = std::max<int32_t>(1, session->prefill_threads.load(std::memory_order_acquire));
+    llama_set_n_threads(ctx, decode_threads, prefill_threads);
+    ScopedCpuAffinity affinity(session->big_core_mask.load(std::memory_order_acquire));
+
+    std::string prompt;
+    if (!readByteArray(env, prompt_utf8, prompt)) {
+        return emptyFloatArray(env);
+    }
+    std::vector<std::string> candidate_groups = jstringArrayToUtf8(env, label_candidates);
+    if (env->ExceptionCheck() || candidate_groups.empty()) {
+        return emptyFloatArray(env);
+    }
+
+    std::vector<llama_token> tokens;
+    if (!tokenizeUtf8(vocab, prompt, false, true, tokens)) {
+        return emptyFloatArray(env);
+    }
+    appendFallbackBos(vocab, tokens);
+
+    const int32_t n_ctx = session->n_ctx > 0 ? session->n_ctx : static_cast<int32_t>(llama_n_ctx(ctx));
+    int32_t n_batch = session->n_batch > 0 ? static_cast<int32_t>(session->n_batch)
+                                           : static_cast<int32_t>(llama_n_batch(ctx));
+    if (n_batch < 1) n_batch = 1;
+    trimPromptTokens(vocab, tokens, n_ctx, 2);
+
+    llama_set_embeddings(ctx, false);
+    llama_memory_t mem = llama_get_memory(ctx);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+
+    bool ok = true;
+    size_t offset = 0;
+    while (offset < tokens.size()) {
+        if (session->cancel_flag.load(std::memory_order_acquire)) {
+            ok = false;
+            break;
+        }
+        const size_t chunk = std::min(static_cast<size_t>(n_batch), tokens.size() - offset);
+        llama_batch_ext_clear(batch);
+        for (size_t i = 0; i < chunk; ++i) {
+            const size_t tok_idx = offset + i;
+            const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[tok_idx]);
+            if (idx < 0) {
+                ok = false;
+                break;
+            }
+            const llama_pos pos = static_cast<llama_pos>(tok_idx);
+            const bool need_logits = (tok_idx + 1 == tokens.size());
+            if (!llama_batch_ext_set_pos(batch, idx, &pos) ||
+                (need_logits && !llama_batch_ext_set_output_logits(batch, idx, true))) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) break;
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
+            ok = false;
+            break;
+        }
+        offset += chunk;
+    }
+
+    std::vector<float> out;
+    if (ok) {
+        const float* logits = llama_get_logits_ith(ctx, -1);
+        const int32_t n_vocab = llama_vocab_n_tokens(vocab);
+        if (logits != nullptr && n_vocab > 0) {
+            out.reserve(candidate_groups.size() + 1);
+            out.push_back(static_cast<float>(tokens.size()));
+            for (const std::string& group : candidate_groups) {
+                float best = -1.0e9f;
+                bool found = false;
+                size_t start = 0;
+                while (start <= group.size()) {
+                    const size_t comma = group.find(',', start);
+                    const std::string variant = (comma == std::string::npos)
+                                                    ? group.substr(start)
+                                                    : group.substr(start, comma - start);
+                    if (!variant.empty()) {
+                        std::vector<llama_token> vtoks;
+                        if (tokenizeUtf8(vocab, variant, false, false, vtoks) && !vtoks.empty()) {
+                            const llama_token tid = vtoks[0];
+                            if (tid >= 0 && tid < n_vocab) {
+                                best = found ? std::max(best, logits[tid]) : logits[tid];
+                                found = true;
+                            }
+                        }
+                    }
+                    if (comma == std::string::npos) break;
+                    start = comma + 1;
+                }
+                out.push_back(found ? best : -1.0e9f);
+            }
+        }
+    }
+
+    llama_set_embeddings(ctx, session->embeddings_enabled);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+
+    if (out.empty()) {
+        return emptyFloatArray(env);
+    }
+    jfloatArray arr = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (arr == nullptr) {
+        return emptyFloatArray(env);
+    }
+    env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    return arr;
+}
+
+JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreMarkerEmbeddings)(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jbyteArray prompt_utf8,
+    jint column_index, jint /*max_head_tokens*/) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
+        session->vocab == nullptr || session->batch == nullptr) {
+        return emptyFloatArray(env);
+    }
+
+    const llama_vocab* vocab = session->vocab;
+    llama_context* ctx = session->ctx;
+    llama_batch_ext* batch = session->batch;
+    session->cancel_flag.store(false, std::memory_order_release);
+
+    const int32_t decode_threads = std::max<int32_t>(1, session->decode_threads.load(std::memory_order_acquire));
+    const int32_t prefill_threads = std::max<int32_t>(1, session->prefill_threads.load(std::memory_order_acquire));
+    llama_set_n_threads(ctx, decode_threads, prefill_threads);
+    ScopedCpuAffinity affinity(session->big_core_mask.load(std::memory_order_acquire));
+
+    std::string prompt;
+    if (!readByteArray(env, prompt_utf8, prompt)) {
+        return emptyFloatArray(env);
+    }
+
+    std::vector<llama_token> tokens;
+    if (!tokenizeUtf8(vocab, prompt, false, true, tokens) || tokens.empty()) {
+        return emptyFloatArray(env);
+    }
+
+    const llama_token mask_tok = llama_vocab_mask(vocab);
+    const llama_token sep_tok = llama_vocab_sep(vocab) != LLAMA_TOKEN_NULL
+                                    ? llama_vocab_sep(vocab)
+                                    : llama_vocab_eos(vocab);
+    if (mask_tok == LLAMA_TOKEN_NULL) {
+        return emptyFloatArray(env);
+    }
+
+    const bool has_encoder = llama_model_has_encoder(session->model);
+    const bool has_decoder = llama_model_has_decoder(session->model);
+    const bool use_encode = has_encoder && !has_decoder;
+
+    const int32_t n_ctx = session->n_ctx > 0 ? session->n_ctx : static_cast<int32_t>(llama_n_ctx(ctx));
+    int32_t limit = use_encode
+                        ? static_cast<int32_t>(session->n_ubatch > 0 ? session->n_ubatch : llama_n_ubatch(ctx))
+                        : static_cast<int32_t>(session->n_batch > 0 ? session->n_batch : llama_n_batch(ctx));
+    if (n_ctx > 0 && limit > n_ctx) limit = n_ctx;
+    if (limit < 1) limit = 1;
+    if (tokens.size() > static_cast<size_t>(limit)) {
+        tokens.resize(static_cast<size_t>(limit));
+        if (sep_tok != LLAMA_TOKEN_NULL && !tokens.empty()) {
+            tokens.back() = sep_tok;
+        }
+    }
+
+    std::vector<int32_t> marker_positions;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i] == mask_tok) {
+            marker_positions.push_back(static_cast<int32_t>(i));
+        }
+    }
+    if (marker_positions.empty()) {
+        return emptyFloatArray(env);
+    }
+
+    llama_set_embeddings(ctx, true);
+    llama_memory_t mem = llama_get_memory(ctx);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+
+    bool ok = true;
+    llama_batch_ext_clear(batch);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        if (idx < 0) {
+            ok = false;
+            break;
+        }
+        const llama_pos pos = static_cast<llama_pos>(i);
+        if (!llama_batch_ext_set_pos(batch, idx, &pos) ||
+            !llama_batch_ext_set_output_embd(batch, idx, true)) {
+            ok = false;
+            break;
+        }
+    }
+    if (ok) {
+        const int32_t rc = llama_process(
+            ctx, use_encode ? LLAMA_PROCESS_TYPE_ENCODE : LLAMA_PROCESS_TYPE_DECODE, batch);
+        if (rc != 0) {
+            ok = false;
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "nativeScoreMarkerEmbeddings: llama_process failed (rc=%d)", rc);
+        }
+    }
+
+    std::vector<float> out;
+    if (ok) {
+        int32_t n_embd_out = llama_model_n_embd_out(session->model);
+        if (n_embd_out <= 0) n_embd_out = llama_model_n_embd(session->model);
+        if (n_embd_out > 0 && column_index >= 0 && column_index < n_embd_out) {
+            out.reserve(marker_positions.size() + 1);
+            out.push_back(static_cast<float>(tokens.size()));
+            for (int32_t pos : marker_positions) {
+                const float* embd = llama_get_embeddings_ith(ctx, pos);
+                if (embd == nullptr) {
+                    out.clear();
+                    break;
+                }
+                out.push_back(embd[column_index]);
+            }
+        }
+    }
+
+    llama_set_embeddings(ctx, session->embeddings_enabled);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+
+    if (out.empty()) {
+        return emptyFloatArray(env);
+    }
+    jfloatArray arr = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (arr == nullptr) {
+        return emptyFloatArray(env);
+    }
+    env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    return arr;
 }
 
 } // extern "C"

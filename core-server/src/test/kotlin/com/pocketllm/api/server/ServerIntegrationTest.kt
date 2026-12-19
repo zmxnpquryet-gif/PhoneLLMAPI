@@ -15,6 +15,7 @@ import com.pocketllm.api.protocol.ollama.OllamaVersionResponse
 import com.pocketllm.api.protocol.openai.ChatCompletionResponse
 import com.pocketllm.api.protocol.openai.EmbeddingResponse
 import com.pocketllm.api.protocol.openai.ModelListResponse
+import com.pocketllm.api.protocol.systemone.SystemOneResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.delete
@@ -344,5 +345,106 @@ class ServerIntegrationTest {
             lifecycle.shutdown()
         }
         assertEquals(ServerState.Stopped, server.state.value)
+    }
+
+    @Test
+    fun `System One v1 and api endpoints and Thinking effort params work end to end`() = testApplication {
+        val lifecycle = createLifecycle()
+        val logStore = RequestLogStore()
+        application {
+            configurePocketLlmApi(
+                lifecycle = lifecycle,
+                configProvider = { ServerConfig(requireAuth = false) },
+                logStore = logStore,
+            )
+        }
+
+        // Ollama /api/chat with string thinking effort ("low")
+        val ollamaLow = client.post("/api/chat") {
+            setBody("""{"model":"$DIAGNOSTIC_MODEL_ID","messages":[{"role":"user","content":"Plan"}],"stream":false,"think":"low"}""")
+        }
+        assertEquals(HttpStatusCode.OK, ollamaLow.status)
+        val parsedOllama = ProtocolJson.json.decodeFromString(OllamaChatResponse.serializer(), ollamaLow.bodyAsText())
+        assertFalse(parsedOllama.message.thinking.isNullOrBlank())
+
+        // OpenAI /v1/chat/completions with reasoning_effort: "medium" and "none"
+        val openAiMed = client.post("/v1/chat/completions") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("""{"model":"$DIAGNOSTIC_MODEL_ID","messages":[{"role":"user","content":"Reason"}],"reasoning_effort":"medium"}""")
+        }
+        assertEquals(HttpStatusCode.OK, openAiMed.status)
+        val parsedMed = ProtocolJson.json.decodeFromString(ChatCompletionResponse.serializer(), openAiMed.bodyAsText())
+        assertFalse(parsedMed.choices[0].message.reasoningContent.isNullOrBlank())
+
+        val openAiNone = client.post("/v1/chat/completions") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("""{"model":"$DIAGNOSTIC_MODEL_ID","messages":[{"role":"user","content":"Fast"}],"reasoning_effort":"none"}""")
+        }
+        assertEquals(HttpStatusCode.OK, openAiNone.status)
+        val parsedNone = ProtocolJson.json.decodeFromString(ChatCompletionResponse.serializer(), openAiNone.bodyAsText())
+        assertTrue(parsedNone.choices[0].message.reasoningContent.isNullOrEmpty())
+
+        // POST /v1/systemone (choice + score + noul)
+        val sysOneBody = """
+            {
+              "model": "$DIAGNOSTIC_MODEL_ID",
+              "state": "Checkout returned 500 software errors since 9am.",
+              "questions": {
+                "label": {
+                  "type": "choice",
+                  "instructions": "Pick team",
+                  "criteria": {"billing": "Payments", "bug": "Software errors", "account": "Login"}
+                },
+                "severity": {
+                  "type": "score",
+                  "instructions": "Rate severity",
+                  "criteria": ["Low", "Medium", "High"]
+                },
+                "urgent": {
+                  "type": "noul",
+                  "instructions": "Is this urgent?"
+                }
+              }
+            }
+        """.trimIndent()
+        val sysOneResp = client.post("/v1/systemone") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody(sysOneBody)
+        }
+        assertEquals(HttpStatusCode.OK, sysOneResp.status)
+        val parsedSysOne = ProtocolJson.json.decodeFromString(SystemOneResponse.serializer(), sysOneResp.bodyAsText())
+        assertEquals("bug", parsedSysOne.answers["label"]?.choice)
+        assertNotNull(parsedSysOne.answers["severity"]?.score)
+        assertNotNull(parsedSysOne.answers["urgent"]?.noul)
+        assertTrue(parsedSysOne.usage.inputTokens > 0)
+
+        // Alias POST /api/systemone also works
+        val sysOneAlias = client.post("/api/systemone") {
+            setBody(sysOneBody)
+        }
+        assertEquals(HttpStatusCode.OK, sysOneAlias.status)
+
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun `Wildcard 0_0_0_0 dual-stack server accepts IPv4 loopback connections reliably`() = runBlocking {
+        val lifecycle = createLifecycle()
+        val server = LlmApiServer(
+            lifecycle = lifecycle,
+            initialConfig = ServerConfig(host = "0.0.0.0", port = 0, requireAuth = false),
+        )
+        val http = HttpClient(CIO)
+        try {
+            server.start()
+            val port = server.resolvedPort()
+            assertTrue(port > 0)
+            val resp = http.get("http://127.0.0.1:$port/health")
+            assertEquals(HttpStatusCode.OK, resp.status)
+        } finally {
+            http.close()
+            server.stop()
+            lifecycle.shutdown()
+        }
     }
 }

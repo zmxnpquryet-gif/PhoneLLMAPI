@@ -120,7 +120,7 @@
     <string name="models_installed_subtitle">Ollama タグで /api/chat、/api/generate、/v1/chat/completions から呼び出せます</string>
     <string name="models_installed_empty">GGUF モデルはまだありません。下のカタログからダウンロードするか、端末のストレージから .gguf ファイルをインポートしてください。</string>
     <string name="models_catalog_title">2026 モバイル GGUF カタログ</string>
-    <string name="models_catalog_subtitle">検証済み Hugging Face GGUF · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · Ministral 3 · Granite 4.2</string>
+    <string name="models_catalog_subtitle">検証済み Hugging Face GGUF · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · System One</string>
     <string name="models_filter_all">すべて (%1$d)</string>
     <string name="models_tier_ultra_light">超軽量</string>
     <string name="models_tier_sweet_spot">おすすめ</string>
@@ -268,7 +268,7 @@
     <string name="settings_network_title">ネットワーク · API · セキュリティ</string>
     <string name="settings_network_subtitle">既定ポート 11434 (Ollama 標準) · LAN / ローカルへのバインドと API キー認証</string>
     <string name="settings_bind_host">バインドホスト</string>
-    <string name="settings_host_lan">0.0.0.0 (LAN)</string>
+    <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (ローカルのみ)</string>
     <string name="settings_port_label">ポート (1024〜65535)</string>
     <string name="settings_openai_compat_title">OpenAI 互換 API (/v1/*)</string>
@@ -359,4 +359,36 @@
     <string name="playground_stopped">生成を停止しました。</string>
     <string name="playground_http_error">ローカル Ollama API のエラー (HTTP %1$d)</string>
     <string name="error_unknown">不明なエラー</string>
+
+    <!-- v1.2.0 -->
+    <string name="notification_line_tailscale">Tailscale: %1$s</string>
+    <string name="action_apply">適用</string>
+    <string name="cd_dashboard_mode">ダッシュボードモード</string>
+    <string name="dashboard_mode_enter">ダッシュボードモード</string>
+    <string name="dashboard_mode_exit">終了</string>
+    <string name="dashboard_mode_section_model">モデル</string>
+    <string name="dashboard_mode_section_metrics">システム指標</string>
+    <string name="dashboard_mode_section_logs">ライブログ</string>
+    <string name="dashboard_mode_metric_threads_queue">スレッド · キュー</string>
+    <string name="dashboard_endpoint_lan">LAN</string>
+    <string name="dashboard_endpoint_tailscale">Tailscale</string>
+    <string name="dashboard_endpoint_vpn">VPN (%1$s)</string>
+    <string name="dashboard_endpoint_bind_all_hint">0.0.0.0 が必要</string>
+    <string name="models_tier_system_one">System One</string>
+    <string name="catalog_desc_d1_3b">Liquid AI の 3B System One 意思決定モデル（日本語・韓国語含む 16 言語対応）。1 回のフォワードパスで /v1/systemone の選択・スコア・Yes/No 確率を返します。</string>
+    <string name="catalog_desc_julia_1">160 MB 超軽量多言語 System One エンコーダ（50 言語以上、約 3 ms）。ルーティングや分類に最適です。</string>
+    <string name="catalog_desc_vllm_d3_lite">Qwen3.5 ベースの 1B System One モデル（Q8_0、約 1.0 GB）。較正済み確率でエージェントのルーティングを実行します。</string>
+    <string name="catalog_desc_laya">429 MB ModernBERT-large ベースの高速 System One エンコーダ。/v1/systemone 向け温度較正に対応します。</string>
+    <string name="catalog_desc_lev_4b">高精度 4B Qwen3.5 System One モデル。選択、ルーブリック採点、0–8 確率推定に対応します。</string>
+    <string name="settings_ctx_custom_label">コンテキスト直接調整（スライダー・数値入力）</string>
+    <string name="settings_ctx_input_hint">コンテキストトークン数 (256–131072)</string>
+    <string name="settings_thinking_default_title">デフォルト Thinking モード</string>
+    <string name="settings_thinking_default_subtitle">API リクエストの既定の推論（Thinking）を制御します。リクエストごとの think / reasoning_effort / thinking_budget で上書き可能です。</string>
+    <string name="settings_thinking_budget_title">Thinking 強度・トークン予算</string>
+    <string name="settings_thinking_budget_input">Thinking トークン予算 (16–32768)</string>
+    <string name="thinking_effort_off">オフ</string>
+    <string name="thinking_effort_low">低 (256)</string>
+    <string name="thinking_effort_medium">中 (1K)</string>
+    <string name="thinking_effort_high">高 (4K)</string>
+    <string name="thinking_effort_max">無制限</string>
 </resources>

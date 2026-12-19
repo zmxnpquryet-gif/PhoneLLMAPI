@@ -8,6 +8,7 @@ import com.pocketllm.api.engine.ModelLifecycleManager
 import com.pocketllm.api.engine.ModelLoadConfig
 import com.pocketllm.api.engine.ModelNotFoundException
 import com.pocketllm.api.protocol.ProtocolJson
+import com.pocketllm.api.protocol.ThinkingParamParser
 import com.pocketllm.api.protocol.ollama.KeepAliveParser
 import com.pocketllm.api.protocol.ollama.OllamaChatRequest
 import com.pocketllm.api.protocol.ollama.OllamaChatResponse
@@ -33,6 +34,9 @@ import com.pocketllm.api.protocol.ollama.OllamaTagsResponse
 import com.pocketllm.api.protocol.ollama.OllamaVersionResponse
 import com.pocketllm.api.protocol.prompt.PromptMessage
 import com.pocketllm.api.protocol.stream.SseFormatter
+import com.pocketllm.api.protocol.systemone.SystemOneRequest
+import com.pocketllm.api.protocol.systemone.SystemOneResponse
+import com.pocketllm.api.protocol.systemone.SystemOneUsage
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -168,6 +172,9 @@ internal fun Route.installOllamaRoutes(
         val capabilities = buildList {
             if (descriptor.isEmbedding) {
                 add("embedding")
+            } else if (descriptor.isDecisionModel) {
+                add("decision")
+                add("systemone")
             } else {
                 add("completion")
                 if (descriptor.supportsThinking) add("thinking")
@@ -251,7 +258,7 @@ internal fun Route.installOllamaRoutes(
             return@post
         }
 
-        val genReq = req.toGenerationRequest()
+        val genReq = req.toGenerationRequest(cfg)
         val configOverride = req.options.toConfigOverride(lifecycle)
 
         if (req.stream) {
@@ -427,7 +434,7 @@ internal fun Route.installOllamaRoutes(
             return@post
         }
 
-        val genReq = req.toGenerationRequest()
+        val genReq = req.toGenerationRequest(cfg)
         val configOverride = req.options.toConfigOverride(lifecycle)
 
         if (req.stream) {
@@ -564,6 +571,17 @@ internal fun Route.installOllamaRoutes(
                 ),
             )
         }
+    }
+
+    post("/api/systemone") {
+        call.handleSystemOneRequest(
+            path = "/api/systemone",
+            isOpenAi = false,
+            lifecycle = lifecycle,
+            configProvider = configProvider,
+            guard = guard,
+            logStore = logStore,
+        )
     }
 
     post("/api/embed") {
@@ -795,7 +813,7 @@ private fun OllamaOptions?.toConfigOverride(lifecycle: ModelLifecycleManager): M
     )
 }
 
-private fun OllamaGenerateRequest.toGenerationRequest(): GenerationRequest {
+private fun OllamaGenerateRequest.toGenerationRequest(cfg: ServerConfig): GenerationRequest {
     val opts = options
     val maxTok = when (val n = opts?.numPredict) {
         null -> 512
@@ -803,6 +821,12 @@ private fun OllamaGenerateRequest.toGenerationRequest(): GenerationRequest {
         -2 -> 4096
         else -> n.coerceIn(1, 16_384)
     }
+    val thinking = ThinkingParamParser.resolve(
+        think = think,
+        thinkingBudget = opts?.resolvedThinkingBudget(),
+        defaultEnabled = cfg.defaultThinkingEnabled,
+        defaultBudgetTokens = cfg.defaultThinkingBudgetTokens,
+    )
     return GenerationRequest(
         modelId = model,
         prompt = prompt,
@@ -821,11 +845,13 @@ private fun OllamaGenerateRequest.toGenerationRequest(): GenerationRequest {
         seed = opts?.seed ?: -1,
         stopSequences = opts?.stop.orEmpty(),
         jsonMode = format.isJsonFormatRequested(),
-        enableThinking = think ?: false,
+        enableThinking = thinking.enabled,
+        thinkingBudgetTokens = thinking.budgetTokens,
+        suppressThinking = thinking.explicitlyDisabled,
     )
 }
 
-private fun OllamaChatRequest.toGenerationRequest(): GenerationRequest {
+private fun OllamaChatRequest.toGenerationRequest(cfg: ServerConfig): GenerationRequest {
     val opts = options
     val maxTok = when (val n = opts?.numPredict) {
         null -> 512
@@ -833,6 +859,12 @@ private fun OllamaChatRequest.toGenerationRequest(): GenerationRequest {
         -2 -> 4096
         else -> n.coerceIn(1, 16_384)
     }
+    val thinking = ThinkingParamParser.resolve(
+        think = think,
+        thinkingBudget = opts?.resolvedThinkingBudget(),
+        defaultEnabled = cfg.defaultThinkingEnabled,
+        defaultBudgetTokens = cfg.defaultThinkingBudgetTokens,
+    )
     return GenerationRequest(
         modelId = model,
         prompt = null,
@@ -851,6 +883,68 @@ private fun OllamaChatRequest.toGenerationRequest(): GenerationRequest {
         seed = opts?.seed ?: -1,
         stopSequences = opts?.stop.orEmpty(),
         jsonMode = format.isJsonFormatRequested(),
-        enableThinking = think ?: false,
+        enableThinking = thinking.enabled,
+        thinkingBudgetTokens = thinking.budgetTokens,
+        suppressThinking = thinking.explicitlyDisabled,
+    )
+}
+
+internal suspend fun ApplicationCall.handleSystemOneRequest(
+    path: String,
+    isOpenAi: Boolean,
+    lifecycle: ModelLifecycleManager,
+    configProvider: () -> ServerConfig,
+    guard: DeviceGuardProvider,
+    logStore: RequestLogStore,
+) {
+    val startedMs = System.currentTimeMillis()
+    val clientIp = request.origin.remoteAddress
+    val cfg = configProvider()
+    val req = decodeWireBody(SystemOneRequest.serializer())
+    if (req.model.isBlank()) {
+        if (isOpenAi) {
+            respondOpenAiError(HttpStatusCode.BadRequest, "model must not be empty", type = "invalid_request_error")
+        } else {
+            respondOllamaError(HttpStatusCode.BadRequest, "model must not be empty")
+        }
+        return
+    }
+    if (req.questions.isEmpty()) {
+        if (isOpenAi) {
+            respondOpenAiError(HttpStatusCode.BadRequest, "questions must not be empty", type = "invalid_request_error")
+        } else {
+            respondOllamaError(HttpStatusCode.BadRequest, "questions must not be empty")
+        }
+        return
+    }
+    if (!checkDeviceGuard(guard, logStore, "POST", path, clientIp, req.model, startedMs, isOpenAi = isOpenAi)) {
+        return
+    }
+
+    val keepAliveMs = resolveKeepAlive(req.keepAlive, cfg.defaultKeepAliveMs)
+    val result = lifecycle.evaluateDecision(req, keepAliveMs = keepAliveMs)
+    val response = SystemOneResponse(
+        model = req.model,
+        answers = result.answers,
+        usage = SystemOneUsage(
+            inputTokens = result.inputTokens,
+            outputTokens = result.outputTokens,
+        ),
+    )
+    respondJson(SystemOneResponse.serializer(), response)
+    logStore.record(
+        ApiRequestLog(
+            id = UUID.randomUUID().toString(),
+            timestampMs = startedMs,
+            method = "POST",
+            path = path,
+            clientIp = clientIp,
+            model = req.model,
+            statusCode = 200,
+            latencyMs = System.currentTimeMillis() - startedMs,
+            promptTokens = result.inputTokens,
+            completionTokens = result.outputTokens,
+            isStreaming = false,
+        ),
     )
 }

@@ -10,6 +10,7 @@ enum class ModelTier(val labelKo: String) {
     ULTRA_LIGHT("Ultra-Light"),
     SWEET_SPOT("Recommended"),
     FLAGSHIP("Flagship"),
+    SYSTEM_ONE("System One"),
     EMBEDDING("Embedding"),
 }
 
@@ -38,6 +39,7 @@ data class CatalogModel(
     val minRamGb: Double,
     val supportsThinking: Boolean,
     val isEmbeddingModel: Boolean,
+    val isDecisionModel: Boolean = false,
     val tier: ModelTier,
     val descriptionKo: String,
 )
@@ -292,6 +294,105 @@ object ModelCatalog {
         descriptionKo = "High-accuracy 100+ language embedding model (Q8_0, 32K context) for multilingual RAG pipelines.",
     )
 
+    // -------------------------------------------------------------------------
+    // System One Decision Models (single-pass /v1/systemone classification & scoring)
+    // -------------------------------------------------------------------------
+
+    private val LIQUID_D1_3B = CatalogModel(
+        ollamaTag = "d1:3b",
+        displayName = "LiquidAI d1-3B (System One)",
+        repoId = "LiquidAI/d1-3B-GGUF",
+        fileName = "d1-3B-Q4_K_M.gguf",
+        directDownloadUrl = hfUrl("LiquidAI/d1-3B-GGUF", "d1-3B-Q4_K_M.gguf"),
+        approxBytes = 1_674_456_672L,
+        paramSize = "3B",
+        quantization = "Q4_K_M",
+        family = "LFM2-D1",
+        contextLength = 32_768,
+        minRamGb = 2.8,
+        supportsThinking = false,
+        isEmbeddingModel = false,
+        isDecisionModel = true,
+        tier = ModelTier.SYSTEM_ONE,
+        descriptionKo = "Liquid AI's 3B System One decision model (16 languages incl. Korean). Answers choice, score, and yes/no via /v1/systemone in a single forward pass.",
+    )
+
+    private val JULIA_1_144M = CatalogModel(
+        ollamaTag = "julia-1",
+        displayName = "Julia-1 144M (System One)",
+        repoId = "ggml-org/Julia-1-GGUF",
+        fileName = "Julia-1-Q8_0.gguf",
+        directDownloadUrl = hfUrl("ggml-org/Julia-1-GGUF", "Julia-1-Q8_0.gguf"),
+        approxBytes = 168_166_400L,
+        paramSize = "144M",
+        quantization = "Q8_0",
+        family = "SystemOne-Laya",
+        contextLength = 8_192,
+        minRamGb = 0.5,
+        supportsThinking = false,
+        isEmbeddingModel = false,
+        isDecisionModel = true,
+        tier = ModelTier.SYSTEM_ONE,
+        descriptionKo = "Ultra-light 160 MB multilingual System One encoder (50+ languages incl. Korean, ~3 ms) for instant routing, moderation, and yes/no decisions.",
+    )
+
+    private val VLLM_D3_LITE = CatalogModel(
+        ollamaTag = "vllm-d3-lite",
+        displayName = "vLLM d3-lite 1B (System One)",
+        repoId = "ggml-org/vllm-d3-lite-GGUF",
+        fileName = "vllm-d3-lite-Q8_0.gguf",
+        directDownloadUrl = hfUrl("ggml-org/vllm-d3-lite-GGUF", "vllm-d3-lite-Q8_0.gguf"),
+        approxBytes = 1_082_017_408L,
+        paramSize = "1B",
+        quantization = "Q8_0",
+        family = "vLLM-d3",
+        contextLength = 262_144,
+        minRamGb = 2.0,
+        supportsThinking = false,
+        isEmbeddingModel = false,
+        isDecisionModel = true,
+        tier = ModelTier.SYSTEM_ONE,
+        descriptionKo = "Compact 1B Qwen3.5-based System One model (Q8_0, ~1.0 GB) with calibrated probabilities for agent routing and guardrails.",
+    )
+
+    private val LAYA_421M = CatalogModel(
+        ollamaTag = "laya",
+        displayName = "Laya 421M (System One)",
+        repoId = "ggml-org/Laya-GGUF",
+        fileName = "Laya-Q8_0.gguf",
+        directDownloadUrl = hfUrl("ggml-org/Laya-GGUF", "Laya-Q8_0.gguf"),
+        approxBytes = 449_397_728L,
+        paramSize = "421M",
+        quantization = "Q8_0",
+        family = "SystemOne-Laya",
+        contextLength = 8_192,
+        minRamGb = 0.9,
+        supportsThinking = false,
+        isEmbeddingModel = false,
+        isDecisionModel = true,
+        tier = ModelTier.SYSTEM_ONE,
+        descriptionKo = "Fast 429 MB ModernBERT-large System One decision encoder with calibrated temperature scaling for /v1/systemone.",
+    )
+
+    private val LEV_4B = CatalogModel(
+        ollamaTag = "lev:4b",
+        displayName = "lev 4B (System One)",
+        repoId = "ggml-org/lev-GGUF",
+        fileName = "lev-Q4_K_M.gguf",
+        directDownloadUrl = hfUrl("ggml-org/lev-GGUF", "lev-Q4_K_M.gguf"),
+        approxBytes = 3_032_093_632L,
+        paramSize = "4B",
+        quantization = "Q4_K_M",
+        family = "SystemOne-lev",
+        contextLength = 262_144,
+        minRamGb = 4.5,
+        supportsThinking = false,
+        isEmbeddingModel = false,
+        isDecisionModel = true,
+        tier = ModelTier.SYSTEM_ONE,
+        descriptionKo = "High-accuracy 4B Qwen3.5 System One decision model supporting choice, rubric scoring, and calibrated 0–8 yes/no probability estimation.",
+    )
+
     /** Every catalog entry, ordered by real-world 2026 mobile appeal. */
     val all: List<CatalogModel> = listOf(
         QWEN35_4B,
@@ -304,6 +405,11 @@ object ModelCatalog {
         GRANITE42_3B,
         EXAONE4_12B,
         QWEN35_08B,
+        LIQUID_D1_3B,
+        JULIA_1_144M,
+        VLLM_D3_LITE,
+        LAYA_421M,
+        LEV_4B,
         EMBEDDING_GEMMA2,
         QWEN3_EMBEDDING_06B,
     )

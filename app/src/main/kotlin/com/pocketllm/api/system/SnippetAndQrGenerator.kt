@@ -158,6 +158,20 @@ object ClientSnippetGenerator {
             printExpression = "result[\"choices\"][0][\"message\"][\"content\"]",
         )
 
+    /** Copy-ready `curl` snippet calling `POST /v1/systemone` for System One decision models. */
+    fun curlSystemOne(baseUrl: String, modelId: String, apiKey: String? = null): String {
+        val base = normalizeBaseUrl(baseUrl)
+        val payload = """{"model":${jsonString(modelId.trim())},"state":"Checkout returned HTTP 500 since 9am.","questions":{"label":{"type":"choice","instructions":"Which team owns this ticket?","criteria":{"billing":"Payments & refunds","bug":"Software errors","account":"Login & access"}}}}"""
+        val headers = headerLines(apiKey)
+        return buildString {
+            append("curl -sS -X POST ").append(shellQuote("$base/v1/systemone")).append(" \\\n")
+            for (header in headers) {
+                append("  -H ").append(shellQuote(header)).append(" \\\n")
+            }
+            append("  -d ").append(shellQuote(payload))
+        }
+    }
+
     private fun curlChat(
         base: String,
         endpointPath: String,
@@ -292,4 +306,7 @@ object SnippetAndQrGenerator {
 
     fun pythonOpenAi(baseUrl: String, modelId: String, apiKey: String? = null): String =
         ClientSnippetGenerator.pythonOpenAi(baseUrl, modelId, apiKey)
+
+    fun curlSystemOne(baseUrl: String, modelId: String, apiKey: String? = null): String =
+        ClientSnippetGenerator.curlSystemOne(baseUrl, modelId, apiKey)
 }

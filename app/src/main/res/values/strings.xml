@@ -120,7 +120,7 @@
     <string name="models_installed_subtitle">Callable by Ollama tag via /api/chat, /api/generate, and /v1/chat/completions</string>
     <string name="models_installed_empty">No GGUF models installed yet. Download one from the catalog below or import a .gguf file from device storage.</string>
     <string name="models_catalog_title">2026 Mobile GGUF Catalog</string>
-    <string name="models_catalog_subtitle">Verified Hugging Face GGUF · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · Ministral 3 · Granite 4.2</string>
+    <string name="models_catalog_subtitle">Verified Hugging Face GGUF · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · System One</string>
     <string name="models_filter_all">All (%1$d)</string>
     <string name="models_tier_ultra_light">Ultra-Light</string>
     <string name="models_tier_sweet_spot">Recommended</string>
@@ -268,7 +268,7 @@
     <string name="settings_network_title">Network · API · Security</string>
     <string name="settings_network_subtitle">Default port 11434 (Ollama standard) · LAN/local binding and API key auth</string>
     <string name="settings_bind_host">Bind Host</string>
-    <string name="settings_host_lan">0.0.0.0 (LAN)</string>
+    <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (Local only)</string>
     <string name="settings_port_label">Port (1024–65535)</string>
     <string name="settings_openai_compat_title">OpenAI-Compatible API (/v1/*)</string>
@@ -359,4 +359,36 @@
     <string name="playground_stopped">Generation stopped.</string>
     <string name="playground_http_error">Local Ollama API error (HTTP %1$d)</string>
     <string name="error_unknown">Unknown error</string>
+
+    <!-- v1.2.0: Tailscale / VPN, Thinking Controls, Context Input, System One & Dashboard Mode -->
+    <string name="notification_line_tailscale">Tailscale: %1$s</string>
+    <string name="action_apply">Apply</string>
+    <string name="cd_dashboard_mode">Dashboard Mode</string>
+    <string name="dashboard_mode_enter">Dashboard Mode</string>
+    <string name="dashboard_mode_exit">Exit</string>
+    <string name="dashboard_mode_section_model">Model</string>
+    <string name="dashboard_mode_section_metrics">System Metrics</string>
+    <string name="dashboard_mode_section_logs">Live Logs</string>
+    <string name="dashboard_mode_metric_threads_queue">Threads · Queue</string>
+    <string name="dashboard_endpoint_lan">LAN</string>
+    <string name="dashboard_endpoint_tailscale">Tailscale</string>
+    <string name="dashboard_endpoint_vpn">VPN (%1$s)</string>
+    <string name="dashboard_endpoint_bind_all_hint">Requires 0.0.0.0</string>
+    <string name="models_tier_system_one">System One</string>
+    <string name="catalog_desc_d1_3b">Liquid AI 3B System One decision model (16 languages incl. Korean). Answers choice, score, and yes/no via /v1/systemone in a single forward pass.</string>
+    <string name="catalog_desc_julia_1">Compact 160 MB multilingual System One encoder (50+ languages incl. Korean, ~3 ms) for routing, moderation, and yes/no classification.</string>
+    <string name="catalog_desc_vllm_d3_lite">Compact 1B Qwen3.5 System One decision model (Q8_0, ~1.0 GB) with calibrated probabilities for agent routing and guardrails.</string>
+    <string name="catalog_desc_laya">Fast 429 MB ModernBERT-large System One decision encoder with calibrated temperature scaling for /v1/systemone.</string>
+    <string name="catalog_desc_lev_4b">High-accuracy 4B Qwen3.5 System One decision model supporting choice, rubric scoring, and calibrated 0–8 yes/no probability estimation.</string>
+    <string name="settings_ctx_custom_label">Direct Context Adjustment (Slider &amp; Input)</string>
+    <string name="settings_ctx_input_hint">Context tokens (256–131072)</string>
+    <string name="settings_thinking_default_title">Default Thinking Mode</string>
+    <string name="settings_thinking_default_subtitle">Controls default reasoning for API requests. Per-request think, reasoning_effort, or thinking_budget overrides this.</string>
+    <string name="settings_thinking_budget_title">Thinking Effort / Token Budget</string>
+    <string name="settings_thinking_budget_input">Thinking budget tokens (16–32768)</string>
+    <string name="thinking_effort_off">Off</string>
+    <string name="thinking_effort_low">Low (256)</string>
+    <string name="thinking_effort_medium">Medium (1K)</string>
+    <string name="thinking_effort_high">High (4K)</string>
+    <string name="thinking_effort_max">Max</string>
 </resources>

@@ -17,6 +17,11 @@ data class NativeGenParams(
     val frequencyPenalty: Float = 0.0f,
     val seed: Int = -1,
     val jsonMode: Boolean = false,
+    /** `-1` = unlimited when thinking is enabled, `0` = disabled, `> 0` = max thinking tokens. */
+    val thinkingBudgetTokens: Int = -1,
+    val thinkingStartTag: String = "<think>",
+    val thinkingEndTag: String = "</think>",
+    val startsInsideThinking: Boolean = false,
 )
 
 /** Statistics returned by a native generation call. */
@@ -82,6 +87,31 @@ interface LlamaBridge {
 
     /** Returns the embedding for one input; implementations should mean-pool and normalize. */
     fun embed(handle: Long, textUtf8: ByteArray): FloatArray
+
+    /**
+     * Runs a single forward pass over [promptUtf8] (no generation) and reads the last-token logits
+     * for each option in [labelCandidates]. Each entry may list comma-separated single-token
+     * spelling variants (e.g. `"yes,Yes,YES"`), taking the maximum logit across variants.
+     *
+     * Returns `[promptTokenCount.toFloat(), score_0, score_1, ...]`, or empty if unavailable.
+     */
+    fun scoreNextTokenLogits(
+        handle: Long,
+        promptUtf8: ByteArray,
+        labelCandidates: Array<String>,
+    ): FloatArray = FloatArray(0)
+
+    /**
+     * Runs an encoder/marker forward pass over [promptUtf8] for Laya/Julia-1 style System One
+     * models and returns `[promptTokenCount.toFloat(), score_0, score_1, ...]` read from column
+     * [columnIndex] (`0` = choice, `1` = score, `2` = noul) at each mask marker position.
+     */
+    fun scoreMarkerEmbeddings(
+        handle: Long,
+        promptUtf8: ByteArray,
+        columnIndex: Int,
+        maxHeadTokens: Int = 0,
+    ): FloatArray = FloatArray(0)
 
     fun getBackendInfo(): String
 }

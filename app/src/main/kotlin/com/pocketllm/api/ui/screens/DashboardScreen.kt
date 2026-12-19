@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -48,6 +49,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +75,9 @@ import com.pocketllm.api.R
 import com.pocketllm.api.server.ServerState
 import com.pocketllm.api.shizuku.ShizukuAvailability
 import com.pocketllm.api.system.ClientSnippetGenerator
+import com.pocketllm.api.system.NetworkAddressEntry
+import com.pocketllm.api.system.NetworkAddressKind
+import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.system.QrCodeGenerator
 import com.pocketllm.api.ui.PocketLlmUiState
 import com.pocketllm.api.ui.components.CopyableSnippetCard
@@ -89,6 +94,7 @@ import java.util.Locale
 fun DashboardScreen(
     state: PocketLlmUiState,
     baseUrl: String,
+    overlayEndpoints: List<Pair<NetworkAddressEntry, String>> = emptyList(),
     onToggleServer: () -> Unit,
     onCopyText: (String) -> Unit,
     onSelectModel: (String) -> Unit,
@@ -96,11 +102,25 @@ fun DashboardScreen(
     onRequestBatteryExempt: () -> Unit,
     onReclaimRam: () -> Unit,
     onClearKv: () -> Unit,
+    onEnterDashboardMode: () -> Unit = {},
 ) {
     val isRunning = state.serverState is ServerState.Running
     val isStarting = state.serverState is ServerState.Starting
     var showQrDialog by remember { mutableStateOf(false) }
     var selectedSnippetIdx by rememberSaveable { mutableIntStateOf(0) }
+    var selectedEndpointOverride by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val extraEndpoints = remember(baseUrl, overlayEndpoints) {
+        overlayEndpoints.filter { (_, url) -> url != baseUrl }
+    }
+    val effectiveUrl = remember(baseUrl, extraEndpoints, selectedEndpointOverride) {
+        val override = selectedEndpointOverride
+        if (override != null && (override == baseUrl || extraEndpoints.any { it.second == override })) {
+            override
+        } else {
+            baseUrl
+        }
+    }
 
     val heroContainer by animateColorAsState(
         targetValue = when (state.serverState) {
@@ -136,7 +156,7 @@ fun DashboardScreen(
     val apiKeyForSnippet = if (state.settings.requireAuth) state.settings.apiKey else null
 
     if (showQrDialog) {
-        val qrMatrix = remember(baseUrl) { QrCodeGenerator.generate(baseUrl) }
+        val qrMatrix = remember(effectiveUrl) { QrCodeGenerator.generate(effectiveUrl) }
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
             shape = MaterialTheme.shapes.large,
@@ -157,19 +177,19 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = baseUrl,
+                        text = effectiveUrl,
                         style = PocketMonoStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = stringResource(R.string.dashboard_qr_desc, baseUrl),
+                        text = stringResource(R.string.dashboard_qr_desc, effectiveUrl),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },
             confirmButton = {
-                FilledTonalButton(onClick = { onCopyText(baseUrl) }) {
+                FilledTonalButton(onClick = { onCopyText(effectiveUrl) }) {
                     Text(stringResource(R.string.dashboard_copy_url))
                 }
             },
@@ -209,17 +229,32 @@ fun DashboardScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                ExpressiveStatusBadge(
-                    label = when (state.serverState) {
-                        is ServerState.Running -> stringResource(R.string.dashboard_badge_live, state.serverState.port)
-                        is ServerState.Starting -> stringResource(R.string.dashboard_badge_starting)
-                        is ServerState.Error -> stringResource(R.string.dashboard_badge_error)
-                        is ServerState.Stopped -> stringResource(R.string.dashboard_badge_stopped)
-                    },
-                    isActive = isRunning,
-                    activeColor = PocketColors.Emerald,
-                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onEnterDashboardMode,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Monitor,
+                            contentDescription = stringResource(R.string.cd_dashboard_mode),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    ExpressiveStatusBadge(
+                        label = when (state.serverState) {
+                            is ServerState.Running -> stringResource(R.string.dashboard_badge_live, state.serverState.port)
+                            is ServerState.Starting -> stringResource(R.string.dashboard_badge_starting)
+                            is ServerState.Error -> stringResource(R.string.dashboard_badge_error)
+                            is ServerState.Stopped -> stringResource(R.string.dashboard_badge_stopped)
+                        },
+                        isActive = isRunning,
+                        activeColor = PocketColors.Emerald,
+                    )
+                }
             }
         }
 
@@ -297,6 +332,76 @@ fun DashboardScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (extraEndpoints.isNotEmpty() && state.serverState !is ServerState.Error) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val isLocalhostOnly = !NetworkAddressResolver.isWildcardHost(state.settings.host)
+                                    extraEndpoints.forEach { (entry, url) ->
+                                        val isSelected = effectiveUrl == url
+                                        val kindLabel = when (entry.kind) {
+                                            NetworkAddressKind.TAILSCALE -> stringResource(R.string.dashboard_endpoint_tailscale)
+                                            NetworkAddressKind.VPN_PRIVATE -> stringResource(
+                                                R.string.dashboard_endpoint_vpn,
+                                                entry.interfaceName,
+                                            )
+                                            NetworkAddressKind.LAN -> stringResource(R.string.dashboard_endpoint_lan)
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                selectedEndpointOverride = if (isSelected) baseUrl else url
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.52f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.24f)
+                                            },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = PocketColors.Emerald.copy(alpha = 0.2f),
+                                                ) {
+                                                    Text(
+                                                        text = kindLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = PocketColors.Emerald,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (isLocalhostOnly) {
+                                                        "$url (${stringResource(R.string.dashboard_endpoint_bind_all_hint)})"
+                                                    } else {
+                                                        url
+                                                    },
+                                                    style = PocketMonoStyle,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                IconButton(
+                                                    onClick = { onCopyText(url) },
+                                                    modifier = Modifier.size(28.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ContentCopy,
+                                                        contentDescription = stringResource(R.string.cd_copy_url),
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -309,6 +414,8 @@ fun DashboardScreen(
                     ) {
                         MiniPill("Ollama /api/*")
                         if (state.settings.allowOpenAiCompat) MiniPill("OpenAI /v1/*")
+                        MiniPill("System One /v1/systemone")
+                        if (state.networkInfo.tailscaleIp != null) MiniPill("Tailscale")
                         if (state.mdnsActive) MiniPill("mDNS _ollama._tcp")
                         if (state.wakeLockStatus.cpuWakeLockHeld) MiniPill("CPU WakeLock")
                         if (state.wakeLockStatus.wifiLockHeld) MiniPill(stringResource(R.string.dashboard_pill_wifi_low_latency))
@@ -351,7 +458,7 @@ fun DashboardScreen(
                         }
 
                         FilledTonalIconButton(
-                            onClick = { onCopyText(baseUrl) },
+                            onClick = { onCopyText(effectiveUrl) },
                             modifier = Modifier.size(54.dp),
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.cd_copy_url))
@@ -517,6 +624,27 @@ fun DashboardScreen(
                     state.cpuTopology.socName,
                     state.nativeBackendInfo,
                 ),
+                trailing = {
+                    FilledTonalButton(
+                        onClick = onEnterDashboardMode,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Monitor,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.dashboard_mode_enter),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                },
             )
         }
 
@@ -672,12 +800,20 @@ fun DashboardScreen(
         }
 
         item {
-            val snippetTabs = listOf("Ollama CLI", "cURL (/api/chat)", "Python Ollama", "OpenAI SDK")
+            val snippetTabs = listOf(
+                "Ollama CLI",
+                "cURL (/api/chat)",
+                "Python Ollama",
+                "OpenAI SDK",
+                "System One",
+            )
+            val decisionSnippetModel = realModels.firstOrNull { it.isDecisionModel }?.id ?: "d1:3b"
             val snippetCode = when (selectedSnippetIdx) {
-                0 -> ClientSnippetGenerator.ollamaCli(baseUrl, snippetModelId)
-                1 -> ClientSnippetGenerator.curlOllamaChat(baseUrl, snippetModelId, apiKeyForSnippet)
-                2 -> ClientSnippetGenerator.pythonOllama(baseUrl, snippetModelId, apiKeyForSnippet)
-                else -> ClientSnippetGenerator.pythonOpenAi(baseUrl, snippetModelId, apiKeyForSnippet)
+                0 -> ClientSnippetGenerator.ollamaCli(effectiveUrl, snippetModelId)
+                1 -> ClientSnippetGenerator.curlOllamaChat(effectiveUrl, snippetModelId, apiKeyForSnippet)
+                2 -> ClientSnippetGenerator.pythonOllama(effectiveUrl, snippetModelId, apiKeyForSnippet)
+                3 -> ClientSnippetGenerator.pythonOpenAi(effectiveUrl, snippetModelId, apiKeyForSnippet)
+                else -> ClientSnippetGenerator.curlSystemOne(effectiveUrl, decisionSnippetModel, apiKeyForSnippet)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

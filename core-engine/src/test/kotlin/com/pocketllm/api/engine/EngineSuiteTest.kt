@@ -2,6 +2,8 @@ package com.pocketllm.api.engine
 
 import com.pocketllm.api.protocol.ProtocolJson
 import com.pocketllm.api.protocol.prompt.PromptMessage
+import com.pocketllm.api.protocol.systemone.SystemOneQuestion
+import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -36,6 +38,11 @@ class EngineSuiteTest {
         var lastDecodeThreads = -1
         var lastPrefillThreads = -1
         var lastBigCoreMask = -1L
+        var lastPromptRendered: String = ""
+        var lastGenParams: NativeGenParams? = null
+        var metadataOverride: NativeModelMetadata? = null
+        var logitScoresOverride: FloatArray? = null
+        var markerScoresOverride: FloatArray? = null
         private var kvTokens = 0
         private val cancelled = AtomicBoolean(false)
 
@@ -47,7 +54,7 @@ class EngineSuiteTest {
             kvTokens = 0
         }
 
-        override fun getModelMetadata(handle: Long): NativeModelMetadata = NativeModelMetadata(
+        override fun getModelMetadata(handle: Long): NativeModelMetadata = metadataOverride ?: NativeModelMetadata(
             vocabSize = 151936,
             trainContextLength = 32768,
             embeddingDim = 1536,
@@ -85,6 +92,8 @@ class EngineSuiteTest {
             params: NativeGenParams,
             callback: NativeTokenCallback,
         ): NativeGenStats {
+            lastPromptRendered = promptUtf8.toString(Charsets.UTF_8)
+            lastGenParams = params
             cancelled.set(false)
             var emitted = 0
             for (piece in tokenPieces) {
@@ -114,6 +123,21 @@ class EngineSuiteTest {
         }
 
         override fun embed(handle: Long, textUtf8: ByteArray): FloatArray = floatArrayOf(0.6f, 0.8f)
+
+        override fun scoreNextTokenLogits(
+            handle: Long,
+            promptUtf8: ByteArray,
+            labelCandidates: Array<String>,
+        ): FloatArray = logitScoresOverride ?: FloatArray(labelCandidates.size + 1) { idx ->
+            if (idx == 0) 42f else idx.toFloat()
+        }
+
+        override fun scoreMarkerEmbeddings(
+            handle: Long,
+            promptUtf8: ByteArray,
+            columnIndex: Int,
+            maxHeadTokens: Int,
+        ): FloatArray = markerScoresOverride ?: floatArrayOf(30f, 0.2f, 2.5f)
 
         override fun getBackendInfo(): String = "CPU (ARMv9.2+I8MM+DOTPROD)"
     }
@@ -385,5 +409,101 @@ class EngineSuiteTest {
         val lowRamCfg = RamBudgetAdvisor.recommendConfig(OptimizationProfile.ULTRA_LOW_RAM, 4, 6, 0xF0L, 2048)
         assertEquals(KvCacheType.Q4_0, lowRamCfg.kvCacheType)
         assertEquals(2048, lowRamCfg.contextLength)
+    }
+
+    @Test
+    fun `LlamaCppEngine suppresses thinking when disabled and forwards thinking budget when enabled`() = runTest {
+        val bridge = FakeLlamaBridge(tokenPieces = listOf("Direct answer".toByteArray()))
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+
+        engine.generate(
+            GenerationRequest(
+                modelId = "qwen3:1.7b",
+                messages = listOf(PromptMessage("user", "2+2?")),
+                enableThinking = false,
+                suppressThinking = true,
+            ),
+        ).toList()
+        assertTrue(bridge.lastPromptRendered.endsWith("<think>\n\n</think>\n\n"))
+        assertEquals(0, bridge.lastGenParams?.thinkingBudgetTokens)
+        assertFalse(bridge.lastGenParams?.startsInsideThinking ?: true)
+
+        engine.generate(
+            GenerationRequest(
+                modelId = "qwen3:1.7b",
+                messages = listOf(PromptMessage("user", "Solve")),
+                enableThinking = true,
+                thinkingBudgetTokens = 256,
+            ),
+        ).toList()
+        assertTrue(bridge.lastPromptRendered.endsWith("<think>\n"))
+        assertEquals(256, bridge.lastGenParams?.thinkingBudgetTokens)
+        assertTrue(bridge.lastGenParams?.startsInsideThinking ?: false)
+    }
+
+    @Test
+    fun `LlamaCppEngine evaluates System One decisions via logits and laya marker embeddings`() = runTest {
+        val bridge = FakeLlamaBridge().apply {
+            metadataOverride = NativeModelMetadata(
+                architecture = "lfm2",
+                decisionType = "lfm2-d1",
+            )
+            logitScoresOverride = floatArrayOf(64f, 0.5f, 4.2f, 0.1f)
+        }
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(
+            testGgufDescriptor("d1:3b").copy(isDecisionModel = true, supportsThinking = false),
+            ModelLoadConfig(),
+        )
+        val req = SystemOneRequest(
+            model = "d1:3b",
+            state = kotlinx.serialization.json.JsonPrimitive("Checkout 500 error"),
+            questions = mapOf(
+                "label" to SystemOneQuestion(
+                    type = "choice",
+                    instructions = kotlinx.serialization.json.JsonPrimitive("Classify ticket"),
+                    criteria = kotlinx.serialization.json.JsonObject(
+                        mapOf(
+                            "billing" to kotlinx.serialization.json.JsonPrimitive("Payments"),
+                            "bug" to kotlinx.serialization.json.JsonPrimitive("Errors"),
+                            "account" to kotlinx.serialization.json.JsonPrimitive("Auth"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val res = engine.evaluateDecision(req)
+        assertEquals("bug", res.answers["label"]?.choice)
+        assertEquals(64, res.inputTokens)
+        assertTrue((res.answers["label"]?.probabilities?.get("bug") ?: 0.0) > 0.9)
+
+        // Laya / Julia-1 encoder marker path
+        bridge.metadataOverride = NativeModelMetadata(
+            architecture = "modern-bert",
+            decisionType = "laya",
+            decisionMaxHeadTokens = 256,
+            decisionTemperatures = mapOf("choice.2" to 1.5f),
+            decisionBosToken = "<bos>",
+            decisionSepToken = "<eos>",
+            decisionMaskToken = "<mask>",
+        )
+        bridge.markerScoresOverride = floatArrayOf(48f, -1.0f, 3.0f)
+        engine.loadModel(
+            testGgufDescriptor("julia-1").copy(isDecisionModel = true, supportsThinking = false),
+            ModelLoadConfig(),
+        )
+        val layaReq = SystemOneRequest(
+            model = "julia-1",
+            state = kotlinx.serialization.json.JsonPrimitive("Production down"),
+            questions = mapOf(
+                "urgent" to SystemOneQuestion(
+                    type = "noul",
+                    instructions = kotlinx.serialization.json.JsonPrimitive("Is this urgent?"),
+                ),
+            ),
+        )
+        val layaRes = engine.evaluateDecision(layaReq)
+        assertTrue((layaRes.answers["urgent"]?.noul ?: 1.0) < 0.2)
     }
 }

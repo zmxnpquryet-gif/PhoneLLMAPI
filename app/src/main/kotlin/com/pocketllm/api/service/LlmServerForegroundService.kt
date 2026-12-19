@@ -120,6 +120,7 @@ class LlmServerForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action ?: ACTION_START) {
             ACTION_START -> handleStart()
+            ACTION_RESTART -> handleRestart()
             ACTION_STOP -> handleStop()
             ACTION_RECLAIM_RAM -> handleReclaimRam()
             else -> Log.w(TAG, "Ignoring unknown action: ${intent?.action}")
@@ -238,6 +239,41 @@ class LlmServerForegroundService : Service() {
                 throw ce
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to start PocketLLM API server", t)
+                handleStartupFailure(t)
+            }
+        }
+    }
+
+    /** Rebinds the HTTP server in-place when bind host or port changes while running. */
+    private fun handleRestart() {
+        if (!isRunning.get()) return
+        startupJob?.cancel()
+        startupJob = serviceScope.launch {
+            try {
+                val c = app.container
+                val settings = c.settingsRepository.settings.value
+                withContext(Dispatchers.Default) {
+                    runCatching { c.mdnsAdvertiser.stop() }
+                    runCatching { c.server.stop() }
+                    c.server.start(settings.toServerConfig())
+                }
+                val resolvedPort = runCatching {
+                    withContext(Dispatchers.Default) {
+                        withTimeoutOrNull(PORT_RESOLVE_TIMEOUT_MS) { c.server.resolvedPort() }
+                    }
+                }.getOrNull()
+                boundPort = resolvedPort?.takeIf { it > 0 } ?: settings.port
+                serverReady = c.server.state.value is ServerState.Running
+                if (settings.enableMdns && settings.host == WILDCARD_HOST) {
+                    runCatching {
+                        withContext(Dispatchers.Default) { c.mdnsAdvertiser.start(boundPort, MDNS_SERVICE_NAME) }
+                    }.onFailure { Log.w(TAG, "mDNS re-registration failed", it) }
+                }
+                refreshNotification()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to rebind PocketLLM API server", t)
                 handleStartupFailure(t)
             }
         }
@@ -548,17 +584,22 @@ class LlmServerForegroundService : Service() {
             ?: boundPort.takeIf { it > 0 }
             ?: settings.port
 
-        val url = if (c != null) {
+        val endpointInfo = c?.let { runCatching { it.networkResolver.resolve() }.getOrNull() }
+        val url = if (c != null && endpointInfo != null) {
             runCatching {
                 c.networkResolver.resolveBaseUrl(
                     host = settings.host,
                     port = port,
-                    info = c.networkResolver.resolve(),
+                    info = endpointInfo,
                 )
             }.getOrElse { fallbackUrl(settings.host, port) }
         } else {
             fallbackUrl(settings.host, port)
         }
+        val tailscaleUrl = endpointInfo?.tailscaleIp
+            ?.takeIf { it.isNotBlank() && settings.host == WILDCARD_HOST }
+            ?.let { "http://$it:$port" }
+            ?.takeIf { it != url }
 
         val status = statusOverride ?: statusLabel(serverState, serverReady)
         val loadedModelId = c?.lifecycle?.loadedModel?.value?.descriptor?.id
@@ -574,6 +615,9 @@ class LlmServerForegroundService : Service() {
         val bigText = buildString {
             appendLine(lstr(R.string.notification_line_status, status))
             appendLine(lstr(R.string.notification_line_address, url))
+            if (tailscaleUrl != null) {
+                appendLine(lstr(R.string.notification_line_tailscale, tailscaleUrl))
+            }
             appendLine(lstr(R.string.notification_line_model, modelText))
             appendLine(lstr(R.string.notification_line_speed, formatTokensPerSecond(tokensPerSecond)))
             appendLine(lstr(R.string.notification_line_wakelock, wakeLock))
@@ -715,6 +759,9 @@ class LlmServerForegroundService : Service() {
         /** Start the server (and begin the foreground service). */
         const val ACTION_START = "com.pocketllm.api.action.START"
 
+        /** Rebind the HTTP server in-place after a bind host or port change. */
+        const val ACTION_RESTART = "com.pocketllm.api.action.RESTART"
+
         /** Stop the server, release locks and remove the foreground notification. */
         const val ACTION_STOP = "com.pocketllm.api.action.STOP"
 
@@ -758,6 +805,14 @@ class LlmServerForegroundService : Service() {
             ContextCompat.startForegroundService(appContext, intent)
         }
 
+        /** Rebinds the already-running foreground server after bind host or port changes. */
+        @JvmStatic
+        fun restartServer(context: Context) {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, LlmServerForegroundService::class.java)
+                .setAction(ACTION_RESTART)
+            runCatching { appContext.startService(intent) }
+        }
         /**
          * Stops the server. Sends [ACTION_STOP] through `startService` so the full ordered
          * teardown runs; if the OS rejects starting a background service from the background,

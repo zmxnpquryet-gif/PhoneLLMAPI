@@ -4,6 +4,7 @@ import com.pocketllm.api.protocol.ollama.*
 import com.pocketllm.api.protocol.openai.*
 import com.pocketllm.api.protocol.prompt.*
 import com.pocketllm.api.protocol.stream.*
+import com.pocketllm.api.protocol.systemone.*
 import com.pocketllm.api.protocol.token.*
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
@@ -294,7 +295,7 @@ class ProtocolSuiteTest {
             ),
             stream = false,
             keepAlive = JsonPrimitive("5m"),
-            think = true,
+            think = JsonPrimitive(true),
         )
         val encoded = ProtocolJson.json.encodeToString(OllamaGenerateRequest.serializer(), request)
         val obj = ProtocolJson.json.parseToJsonElement(encoded).jsonObject
@@ -1535,6 +1536,87 @@ class ProtocolSuiteTest {
         )
         // user(1) + Hi(1) + assistant(3) + hello(2) + system(2) + 안녕(2) + user(1) + ""(0)
         assertEquals(12, TokenEstimator.estimateMessages(messages))
+    }
+
+    @Test
+    fun thinkingParamParserHandlesBoolEffortStringsAndBudgets() {
+        val off = ThinkingParamParser.resolve(think = JsonPrimitive(false))
+        assertFalse(off.enabled)
+        assertEquals(0, off.budgetTokens)
+        assertTrue(off.explicitlyDisabled)
+
+        val low = ThinkingParamParser.resolve(think = JsonPrimitive("low"))
+        assertTrue(low.enabled)
+        assertEquals(256, low.budgetTokens)
+
+        val high = ThinkingParamParser.resolve(reasoningEffort = "high")
+        assertTrue(high.enabled)
+        assertEquals(4096, high.budgetTokens)
+
+        val custom = ThinkingParamParser.resolve(think = JsonPrimitive(true), thinkingBudget = 768)
+        assertTrue(custom.enabled)
+        assertEquals(768, custom.budgetTokens)
+
+        val noneEffort = ThinkingParamParser.resolve(reasoningEffort = "none", defaultEnabled = true)
+        assertFalse(noneEffort.enabled)
+        assertTrue(noneEffort.explicitlyDisabled)
+    }
+
+    @Test
+    fun gemma4AndChatmlThinkingDirectiveAndParserWork() {
+        val gemma4Open = PromptTemplateEngine.render(
+            messages = listOf(PromptMessage("user", "Hi")),
+            format = PromptFormat.GEMMA4,
+            enableThinking = true,
+        )
+        assertTrue(gemma4Open.endsWith("<|turn>model\n<|channel>thought\n"))
+
+        val gemma4Suppressed = PromptTemplateEngine.render(
+            messages = listOf(PromptMessage("user", "Hi")),
+            format = PromptFormat.GEMMA4,
+            enableThinking = false,
+            suppressThinking = true,
+        )
+        assertTrue(gemma4Suppressed.endsWith("<|turn>model\n<|channel>thought\n<channel|>\n"))
+
+        val (openTag, closeTag) = PromptTemplateEngine.thinkingTags(PromptFormat.GEMMA4)
+        val (content, thinking) = runThinkingParser(
+            chunks = listOf("step 1", "<chan", "nel|>\nFinal answer"),
+            parser = ThinkingStreamParser(openTag = openTag, closeTag = closeTag, startsInsideThinking = true),
+        )
+        assertEquals("step 1", thinking)
+        assertEquals("Final answer", content)
+    }
+
+    @Test
+    fun systemOneDtosAndNormalizerHandleChoiceScoreAndNoul() {
+        val wire = """
+            {
+              "model": "d1:3b",
+              "state": "Checkout returned 500 errors since 9am.",
+              "questions": {
+                "label": {
+                  "type": "choice",
+                  "instructions": "Which team owns this ticket?",
+                  "criteria": {"billing": "Payments", "bug": "Software errors"}
+                },
+                "severity": {
+                  "type": "score",
+                  "instructions": "Rate severity",
+                  "criteria": ["Low", "Medium", "High"]
+                },
+                "urgent": {
+                  "type": "noul",
+                  "instructions": "Is this urgent?"
+                }
+              }
+            }
+        """.trimIndent()
+        val req = ProtocolJson.json.decodeFromString(SystemOneRequest.serializer(), wire)
+        assertEquals("d1:3b", req.model)
+        assertEquals(2, SystemOneNormalizer.parseOptions(req.questions["label"]!!).size)
+        assertEquals(3, SystemOneNormalizer.parseOptions(req.questions["severity"]!!).size)
+        assertEquals(listOf("true", "false"), SystemOneNormalizer.parseOptions(req.questions["urgent"]!!).map { it.key })
     }
 
     // ---------------------------------------------------------------------------------------------

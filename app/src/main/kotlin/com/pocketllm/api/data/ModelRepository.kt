@@ -744,6 +744,7 @@ class ModelRepository(
             contextLength = catalogModel?.contextLength ?: DEFAULT_CONTEXT_LENGTH,
             supportsThinking = catalogModel?.supportsThinking ?: inferThinking(file.name),
             isEmbedding = catalogModel?.isEmbeddingModel ?: inferEmbedding(file.name),
+            isDecisionModel = catalogModel?.isDecisionModel ?: inferDecisionModel(file.name),
             isBuiltInDiagnostic = false,
         )
     }
@@ -1022,6 +1023,14 @@ class ModelRepository(
         val lower = fileName.lowercase()
         return "embed" in lower || "bge-" in lower || "gte-" in lower || "e5-" in lower ||
             "mxbai" in lower || "all-minilm" in lower
+    }
+
+    private fun inferDecisionModel(fileName: String): Boolean {
+        val lower = fileName.lowercase()
+        return "systemone" in lower || "system-one" in lower || "decision" in lower ||
+            "julia-1" in lower || lower.startsWith("laya") || lower.startsWith("d1-") ||
+            "vllm-d3" in lower || lower.startsWith("lev-") || "nimble" in lower ||
+            "openjev" in lower || "standardone" in lower
     }
 
     companion object {

@@ -35,6 +35,7 @@ import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.system.CpuTopology
 import com.pocketllm.api.system.DeviceHealthSnapshot
 import com.pocketllm.api.system.GuardPolicy
+import com.pocketllm.api.system.NetworkAddressEntry
 import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.system.NetworkEndpointInfo
 import com.pocketllm.api.system.WakeLockStatus
@@ -115,7 +116,9 @@ data class PocketLlmUiState(
     val playgroundGenerating: Boolean = false,
     val playgroundSystemPrompt: String = "",
     val playgroundThinkEnabled: Boolean = false,
+    val playgroundThinkingBudget: Int = 1024,
     val playgroundJsonMode: Boolean = false,
+    val isDashboardMode: Boolean = false,
     val statusBannerMessage: String? = null,
 )
 
@@ -183,9 +186,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val backendInfo = runCatching { container.llamaBridge.getBackendInfo() }.getOrDefault("")
         val wakeStatus = runCatching { container.wakeLockManager.refreshStatus() }
             .getOrElse { container.wakeLockManager.status.value }
+        val initialSettings = container.settingsRepository.settings.value
         return PocketLlmUiState(
             serverState = container.server.state.value,
-            settings = container.settingsRepository.settings.value,
+            settings = initialSettings,
             installedModels = container.lifecycle.installedModels.value,
             loadedModel = container.lifecycle.loadedModel.value,
             isModelLoading = container.lifecycle.isLoading.value,
@@ -200,6 +204,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             nativeBackendInfo = backendInfo,
             isNativeEngineAvailable = nativeLoaded,
             mdnsActive = container.mdnsAdvertiser.isAdvertising.value,
+            playgroundThinkEnabled = initialSettings.defaultThinkingEnabled,
+            playgroundThinkingBudget = initialSettings.defaultThinkingBudget,
         )
     }
 
@@ -294,6 +300,20 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             port = state.settings.port,
             info = state.networkInfo,
         )
+    }
+
+    /** Copy-ready URLs for detected Tailscale (`100.64.0.0/10`) and private VPN overlays. */
+    fun overlayEndpoints(): List<Pair<NetworkAddressEntry, String>> {
+        val state = _uiState.value
+        return NetworkAddressResolver.resolveOverlayUrls(
+            port = state.settings.port,
+            info = state.networkInfo,
+        )
+    }
+
+    /** Enters or leaves forced-landscape Dashboard Mode (Model + System Metrics + Logs). */
+    fun setDashboardMode(enabled: Boolean) {
+        _uiState.update { it.copy(isDashboardMode = enabled) }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -496,8 +516,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * the running subsystems: the device guard policy and the live server configuration.
      */
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val previous = container.settingsRepository.settings.value
         container.settingsRepository.update(transform)
-        applyRuntimeConfig(container.settingsRepository.settings.value)
+        val updated = container.settingsRepository.settings.value
+        applyRuntimeConfig(updated)
+        val bindChanged = previous.host != updated.host || previous.port != updated.port
+        if (bindChanged && _uiState.value.serverState is ServerState.Running) {
+            LlmServerForegroundService.restartServer(app)
+        }
     }
 
     /**
@@ -782,11 +808,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         systemPrompt: String? = null,
         thinkEnabled: Boolean? = null,
         jsonMode: Boolean? = null,
+        thinkingBudget: Int? = null,
     ) {
         _uiState.update { state ->
             state.copy(
                 playgroundSystemPrompt = systemPrompt ?: state.playgroundSystemPrompt,
                 playgroundThinkEnabled = thinkEnabled ?: state.playgroundThinkEnabled,
+                playgroundThinkingBudget = thinkingBudget ?: state.playgroundThinkingBudget,
                 playgroundJsonMode = jsonMode ?: state.playgroundJsonMode,
             )
         }
@@ -805,6 +833,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             maxTokens = PLAYGROUND_MAX_TOKENS,
             jsonMode = state.playgroundJsonMode,
             enableThinking = state.playgroundThinkEnabled,
+            thinkingBudgetTokens = if (state.playgroundThinkEnabled) state.playgroundThinkingBudget else 0,
+            suppressThinking = !state.playgroundThinkEnabled,
         )
         val startedAtMs = SystemClock.elapsedRealtime()
         container.lifecycle.generate(request).collect { event ->
@@ -864,9 +894,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             options = OllamaOptions(
                 temperature = PLAYGROUND_TEMPERATURE,
                 numPredict = PLAYGROUND_MAX_TOKENS,
+                thinkingBudget = if (state.playgroundThinkEnabled) state.playgroundThinkingBudget else 0,
             ),
             stream = true,
-            think = state.playgroundThinkEnabled,
+            think = JsonPrimitive(state.playgroundThinkEnabled),
         )
         val requestBody = ProtocolJson.json
             .encodeToString(OllamaChatRequest.serializer(), payload)

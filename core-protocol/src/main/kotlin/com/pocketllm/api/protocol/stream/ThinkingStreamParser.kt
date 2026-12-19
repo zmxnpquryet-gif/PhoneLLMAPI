@@ -32,6 +32,7 @@ class ThinkingStreamParser(
 
     private val buffer = StringBuilder()
     private var insideThinking: Boolean = startsInsideThinking
+    private var atStreamStartInsideThinking: Boolean = startsInsideThinking
     private var skipLeadingNewline: Boolean = false
     private var finished: Boolean = false
 
@@ -111,6 +112,19 @@ class ThinkingStreamParser(
                 }
                 break
             } else {
+                if (atStreamStartInsideThinking) {
+                    val bufStr = buffer.toString()
+                    if (bufStr.startsWith(openTag)) {
+                        buffer.delete(0, openTag.length)
+                        atStreamStartInsideThinking = false
+                        continue
+                    }
+                    if (!final && openTag.startsWith(bufStr)) {
+                        // Wait until enough characters arrive to tell whether a duplicate openTag was emitted.
+                        break
+                    }
+                    atStreamStartInsideThinking = false
+                }
                 val closeIndex = buffer.indexOf(closeTag)
                 if (closeIndex >= 0) {
                     if (closeIndex > 0) thinking.append(buffer.substring(0, closeIndex))

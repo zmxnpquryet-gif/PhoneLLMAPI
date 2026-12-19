@@ -19,5 +19,7 @@ data class ServerConfig(
     val queueTimeoutMs: Long = 120_000L,
     val rateLimitRpm: Int = 120,
     val defaultKeepAliveMs: Long = 5L * 60_000L,
-    val serverVersion: String = "0.15.0-pocketllm",
+    val defaultThinkingEnabled: Boolean = false,
+    val defaultThinkingBudgetTokens: Int = 1024,
+    val serverVersion: String = "0.35.0-pocketllm",
 )

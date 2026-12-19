@@ -19,6 +19,7 @@ import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.SerializationException
+import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 
 /** Live lifecycle state of the embedded Ktor CIO server. */
@@ -265,21 +267,7 @@ class LlmApiServer(
             if (engine != null) return
             _state.value = ServerState.Starting
             try {
-                val created = embeddedServer(
-                    factory = CIO,
-                    port = config.port,
-                    host = config.host,
-                ) {
-                    configurePocketLlmApi(
-                        lifecycle = lifecycle,
-                        configProvider = { configRef.get() },
-                        guard = guard,
-                        logStore = logStore,
-                        catalogBridge = catalogBridge,
-                        rateLimiter = rateLimiter,
-                    )
-                }
-                created.start(wait = false)
+                val created = startServerWithDualStackFallback(config)
                 engine = created
                 _state.value = ServerState.Running(
                     host = config.host,
@@ -293,6 +281,68 @@ class LlmApiServer(
             }
         }
     }
+
+    /**
+     * Binds Ktor CIO with `reuseAddress = true` and dual-stack wildcard support when
+     * [ServerConfig.host] is `0.0.0.0`.
+     *
+     * On Android/Linux with `net.ipv6.bindv6only=0`, binding `"::"` accepts BOTH IPv4
+     * (`192.168.x.x` LAN, `100.x.x.x` Tailscale, `127.0.0.1` loopback) and IPv6
+     * (`fd7a:115c:a1e0::...` Tailscale IPv6 / MagicDNS `*.ts.net`). If IPv6 is unavailable
+     * on the host kernel, we transparently fall back to IPv4 `0.0.0.0`.
+     */
+    private fun startServerWithDualStackFallback(
+        config: ServerConfig,
+    ): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> {
+        val bindHost = config.host.trim()
+        val isWildcardIpv4 = bindHost.isEmpty() || bindHost == "0.0.0.0" || bindHost == "*"
+        val preferIpv4Only = System.getProperty("java.net.preferIPv4Stack").equals("true", ignoreCase = true)
+
+        fun launchWithHosts(hosts: List<String>): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> {
+            val created = embeddedServer(
+                factory = CIO,
+                configure = {
+                    reuseAddress = true
+                    connectionIdleTimeoutSeconds = 300
+                    for (h in hosts) {
+                        connector {
+                            host = h
+                            port = config.port
+                        }
+                    }
+                },
+            ) {
+                configurePocketLlmApi(
+                    lifecycle = lifecycle,
+                    configProvider = { configRef.get() },
+                    guard = guard,
+                    logStore = logStore,
+                    catalogBridge = catalogBridge,
+                    rateLimiter = rateLimiter,
+                )
+            }
+            try {
+                created.start(wait = false)
+                return created
+            } catch (t: Throwable) {
+                runCatching { created.stop(100L, 500L) }
+                throw t
+            }
+        }
+
+        if (isWildcardIpv4 && !preferIpv4Only) {
+            val v6Only = isKernelBindV6Only()
+            val dualHosts = if (v6Only && config.port > 0) listOf("0.0.0.0", "::") else listOf("::")
+            val dualAttempt = runCatching { launchWithHosts(dualHosts) }
+            if (dualAttempt.isSuccess) return dualAttempt.getOrThrow()
+        }
+        return launchWithHosts(listOf(if (bindHost.isEmpty() || bindHost == "*") "0.0.0.0" else bindHost))
+    }
+
+    private fun isKernelBindV6Only(): Boolean = runCatching {
+        val file = File("/proc/sys/net/ipv6/bindv6only")
+        file.isFile && file.readText().trim() == "1"
+    }.getOrDefault(false)
 
     fun stop(gracePeriodMillis: Long = 500L, timeoutMillis: Long = 2000L) {
         val toStop = synchronized(lock) {

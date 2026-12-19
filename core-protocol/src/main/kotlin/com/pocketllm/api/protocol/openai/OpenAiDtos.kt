@@ -187,6 +187,10 @@ data class ChatCompletionRequest(
     @SerialName("frequency_penalty") val frequencyPenalty: Double? = null,
     @SerialName("response_format") val responseFormat: ResponseFormat? = null,
     val user: String? = null,
+    @SerialName("reasoning_effort") val reasoningEffort: String? = null,
+    @SerialName("enable_thinking") val enableThinking: Boolean? = null,
+    val think: JsonElement? = null,
+    @SerialName("thinking_budget") val thinkingBudget: Int? = null,
 )
 
 @Serializable

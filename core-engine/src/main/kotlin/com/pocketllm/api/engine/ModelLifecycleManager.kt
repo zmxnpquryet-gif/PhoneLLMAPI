@@ -1,5 +1,6 @@
 package com.pocketllm.api.engine
 
+import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -471,6 +472,35 @@ class ModelLifecycleManager(
             currentInferenceEngine.set(outcome.engine)
             try {
                 outcome.engine.embed(inputs)
+            } finally {
+                currentInferenceEngine.compareAndSet(outcome.engine, null)
+                val cancelled = !coroutineContext.isActive
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+            }
+        }
+    }
+
+    /**
+     * Evaluates a System One typed decision request (`choice`, `score`, `noul`), loading
+     * [request.model] first when needed.
+     */
+    suspend fun evaluateDecision(
+        request: SystemOneRequest,
+        keepAliveMs: Long = DEFAULT_KEEP_ALIVE_MS,
+    ): SystemOneDecisionResult {
+        val normalizedKeepAlive = normalizeKeepAlive(keepAliveMs)
+        return scheduler.withInferenceSlot(
+            onCancelRunning = { cancelActiveInference() },
+        ) {
+            val outcome = ensureLoadedInternal(
+                modelId = request.model,
+                configOverride = null,
+                keepAliveMs = normalizedKeepAlive,
+                allowImmediateUnloadTimer = false,
+            )
+            currentInferenceEngine.set(outcome.engine)
+            try {
+                outcome.engine.evaluateDecision(request)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
                 val cancelled = !coroutineContext.isActive

@@ -120,7 +120,7 @@
     <string name="models_installed_subtitle">Invocables por etiqueta de Ollama mediante /api/chat, /api/generate y /v1/chat/completions</string>
     <string name="models_installed_empty">Aún no hay modelos GGUF instalados. Descarga uno del catálogo de abajo o importa un archivo .gguf desde el almacenamiento del dispositivo.</string>
     <string name="models_catalog_title">Catálogo GGUF móvil 2026</string>
-    <string name="models_catalog_subtitle">GGUF verificados de Hugging Face · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · Ministral 3 · Granite 4.2</string>
+    <string name="models_catalog_subtitle">GGUF verificados de Hugging Face · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · System One</string>
     <string name="models_filter_all">Todos (%1$d)</string>
     <string name="models_tier_ultra_light">Ultraligero</string>
     <string name="models_tier_sweet_spot">Recomendado</string>
@@ -268,7 +268,7 @@
     <string name="settings_network_title">Red · API · Seguridad</string>
     <string name="settings_network_subtitle">Puerto predeterminado 11434 (estándar de Ollama) · Enlace LAN/local y autenticación con clave de API</string>
     <string name="settings_bind_host">Host de enlace</string>
-    <string name="settings_host_lan">0.0.0.0 (LAN)</string>
+    <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (Solo local)</string>
     <string name="settings_port_label">Puerto (1024–65535)</string>
     <string name="settings_openai_compat_title">API compatible con OpenAI (/v1/*)</string>
@@ -359,4 +359,36 @@
     <string name="playground_stopped">Generación detenida.</string>
     <string name="playground_http_error">Error de la API local de Ollama (HTTP %1$d)</string>
     <string name="error_unknown">Error desconocido</string>
+
+    <!-- v1.2.0 -->
+    <string name="notification_line_tailscale">Tailscale: %1$s</string>
+    <string name="action_apply">Aplicar</string>
+    <string name="cd_dashboard_mode">Modo panel</string>
+    <string name="dashboard_mode_enter">Modo panel</string>
+    <string name="dashboard_mode_exit">Salir</string>
+    <string name="dashboard_mode_section_model">Modelo</string>
+    <string name="dashboard_mode_section_metrics">Métricas del sistema</string>
+    <string name="dashboard_mode_section_logs">Registros en vivo</string>
+    <string name="dashboard_mode_metric_threads_queue">Hilos · Cola</string>
+    <string name="dashboard_endpoint_lan">LAN</string>
+    <string name="dashboard_endpoint_tailscale">Tailscale</string>
+    <string name="dashboard_endpoint_vpn">VPN (%1$s)</string>
+    <string name="dashboard_endpoint_bind_all_hint">Requiere 0.0.0.0</string>
+    <string name="models_tier_system_one">System One</string>
+    <string name="catalog_desc_d1_3b">Modelo de decisión System One de 3B de Liquid AI (16 idiomas). Responde opción, puntuación y sí/no vía /v1/systemone en una sola pasada.</string>
+    <string name="catalog_desc_julia_1">Codificador System One multilingüe de 160 MB (50+ idiomas, ~3 ms) para enrutamiento y clasificación instantánea.</string>
+    <string name="catalog_desc_vllm_d3_lite">Modelo System One 1B basado en Qwen3.5 (Q8_0, ~1.0 GB) con probabilidades calibradas para agentes.</string>
+    <string name="catalog_desc_laya">Codificador System One ModernBERT-large de 429 MB con calibración de temperatura para /v1/systemone.</string>
+    <string name="catalog_desc_lev_4b">Modelo de decisión System One Qwen3.5 4B de alta precisión para opciones, puntuación y estimación sí/no 0–8.</string>
+    <string name="settings_ctx_custom_label">Ajuste directo de contexto (deslizador y entrada)</string>
+    <string name="settings_ctx_input_hint">Tokens de contexto (256–131072)</string>
+    <string name="settings_thinking_default_title">Modo Thinking predeterminado</string>
+    <string name="settings_thinking_default_subtitle">Controla el razonamiento por defecto para API. Cada petición puede sobrescribirlo con think, reasoning_effort o thinking_budget.</string>
+    <string name="settings_thinking_budget_title">Nivel / presupuesto de Thinking</string>
+    <string name="settings_thinking_budget_input">Presupuesto de tokens Thinking (16–32768)</string>
+    <string name="thinking_effort_off">Desactivado</string>
+    <string name="thinking_effort_low">Bajo (256)</string>
+    <string name="thinking_effort_medium">Medio (1K)</string>
+    <string name="thinking_effort_high">Alto (4K)</string>
+    <string name="thinking_effort_max">Máximo</string>
 </resources>

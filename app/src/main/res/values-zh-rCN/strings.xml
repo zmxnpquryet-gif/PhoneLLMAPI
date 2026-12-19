@@ -120,7 +120,7 @@
     <string name="models_installed_subtitle">可通过 Ollama 标签经 /api/chat、/api/generate 和 /v1/chat/completions 调用</string>
     <string name="models_installed_empty">尚未安装 GGUF 模型。请从下方目录下载，或从设备存储导入 .gguf 文件。</string>
     <string name="models_catalog_title">2026 移动端 GGUF 目录</string>
-    <string name="models_catalog_subtitle">已验证的 Hugging Face GGUF · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · Ministral 3 · Granite 4.2</string>
+    <string name="models_catalog_subtitle">已验证的 Hugging Face GGUF · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · System One</string>
     <string name="models_filter_all">全部（%1$d）</string>
     <string name="models_tier_ultra_light">超轻量</string>
     <string name="models_tier_sweet_spot">推荐</string>
@@ -268,7 +268,7 @@
     <string name="settings_network_title">网络 · API · 安全</string>
     <string name="settings_network_subtitle">默认端口 11434（Ollama 标准）· 局域网/本地绑定与 API 密钥认证</string>
     <string name="settings_bind_host">绑定主机</string>
-    <string name="settings_host_lan">0.0.0.0（局域网）</string>
+    <string name="settings_host_lan">0.0.0.0（局域网 + Tailscale / VPN）</string>
     <string name="settings_host_local">127.0.0.1（仅本地）</string>
     <string name="settings_port_label">端口（1024–65535）</string>
     <string name="settings_openai_compat_title">OpenAI 兼容 API（/v1/*）</string>
@@ -359,4 +359,36 @@
     <string name="playground_stopped">生成已停止。</string>
     <string name="playground_http_error">本地 Ollama API 错误（HTTP %1$d）</string>
     <string name="error_unknown">未知错误</string>
+
+    <!-- v1.2.0 -->
+    <string name="notification_line_tailscale">Tailscale: %1$s</string>
+    <string name="action_apply">应用</string>
+    <string name="cd_dashboard_mode">仪表盘模式</string>
+    <string name="dashboard_mode_enter">仪表盘模式</string>
+    <string name="dashboard_mode_exit">退出</string>
+    <string name="dashboard_mode_section_model">模型</string>
+    <string name="dashboard_mode_section_metrics">系统指标</string>
+    <string name="dashboard_mode_section_logs">实时日志</string>
+    <string name="dashboard_mode_metric_threads_queue">线程 · 队列</string>
+    <string name="dashboard_endpoint_lan">局域网</string>
+    <string name="dashboard_endpoint_tailscale">Tailscale</string>
+    <string name="dashboard_endpoint_vpn">私网 (%1$s)</string>
+    <string name="dashboard_endpoint_bind_all_hint">需要 0.0.0.0</string>
+    <string name="models_tier_system_one">System One</string>
+    <string name="catalog_desc_d1_3b">Liquid AI 3B System One 决策模型（支持中韩英等 16 种语言），单次前向推理即可通过 /v1/systemone 返回选择、评分与是非概率。</string>
+    <string name="catalog_desc_julia_1">160 MB 超轻量多语言 System One 编码器（50+ 语言，约 3 ms），适合即时路由与分类。</string>
+    <string name="catalog_desc_vllm_d3_lite">基于 Qwen3.5 的 1B System One 决策模型（Q8_0，约 1.0 GB），提供校准概率用于智能体路由与护栏。</string>
+    <string name="catalog_desc_laya">429 MB ModernBERT-large 高速 System One 决策编码器，支持 /v1/systemone 温度校准。</string>
+    <string name="catalog_desc_lev_4b">高精度 4B Qwen3.5 System One 决策模型，支持选择、量表评分及 0–8 概率校准。</string>
+    <string name="settings_ctx_custom_label">上下文直接调节（滑块与输入）</string>
+    <string name="settings_ctx_input_hint">直接输入上下文 Token 数 (256–131072)</string>
+    <string name="settings_thinking_default_title">默认启用 Thinking</string>
+    <string name="settings_thinking_default_subtitle">控制 API 请求的默认推理（Thinking）模式。单次请求可通过 think / reasoning_effort / thinking_budget 覆盖。</string>
+    <string name="settings_thinking_budget_title">Thinking 强度与 Token 预算</string>
+    <string name="settings_thinking_budget_input">输入 Thinking Token 预算 (16–32768)</string>
+    <string name="thinking_effort_off">关闭</string>
+    <string name="thinking_effort_low">低 (256)</string>
+    <string name="thinking_effort_medium">中 (1K)</string>
+    <string name="thinking_effort_high">高 (4K)</string>
+    <string name="thinking_effort_max">无限制</string>
 </resources>

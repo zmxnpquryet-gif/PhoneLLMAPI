@@ -6,12 +6,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -47,6 +49,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketllm.api.R
 import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.ui.screens.DashboardScreen
+import com.pocketllm.api.ui.screens.LandscapeDashboardModeScreen
 import com.pocketllm.api.ui.screens.LogsScreen
 import com.pocketllm.api.ui.screens.ModelsScreen
 import com.pocketllm.api.ui.screens.PlaygroundScreen
@@ -140,17 +146,46 @@ fun PocketLlmApp(viewModel: AppViewModel) {
     // Keep the display awake while the in-app dashboard is open, controlled by a persisted
     // setting. Using the window flag keeps the behavior consistent with the rest of the app.
     val activity = remember(context) { context.findActivity() }
-    val keepScreenOn = state.settings.keepScreenAwakeInApp
-    DisposableEffect(activity, keepScreenOn) {
+    val isDashboardMode = state.isDashboardMode
+    val keepScreenOn = state.settings.keepScreenAwakeInApp || isDashboardMode
+    DisposableEffect(activity, keepScreenOn, isDashboardMode) {
         val window = activity?.window
         if (keepScreenOn) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+        if (activity != null) {
+            activity.requestedOrientation = if (isDashboardMode) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (isDashboardMode) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (activity != null && isDashboardMode) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                window?.let {
+                    WindowCompat.getInsetsController(it, it.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
         }
+    }
+
+    BackHandler(enabled = isDashboardMode) {
+        viewModel.setDashboardMode(false)
     }
 
     // Status banners raised by the ViewModel (load result, download errors, ...) are shown as
@@ -166,6 +201,15 @@ fun PocketLlmApp(viewModel: AppViewModel) {
     }
 
     val copyText: (String) -> Unit = { text -> context.copyToClipboard(text) }
+
+    if (isDashboardMode) {
+        LandscapeDashboardModeScreen(
+            state = state,
+            baseUrl = viewModel.activeBaseUrl(),
+            onExitDashboardMode = { viewModel.setDashboardMode(false) },
+        )
+        return
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -203,6 +247,7 @@ fun PocketLlmApp(viewModel: AppViewModel) {
                 PocketTab.DASHBOARD -> DashboardScreen(
                     state = state,
                     baseUrl = viewModel.activeBaseUrl(),
+                    overlayEndpoints = viewModel.overlayEndpoints(),
                     onToggleServer = viewModel::toggleServer,
                     onCopyText = copyText,
                     onSelectModel = viewModel::selectAndLoadModel,
@@ -210,6 +255,7 @@ fun PocketLlmApp(viewModel: AppViewModel) {
                     onRequestBatteryExempt = { viewModel.requestBatteryOptimizationExemption() },
                     onReclaimRam = viewModel::triggerShizukuRamReclaim,
                     onClearKv = viewModel::clearKvCache,
+                    onEnterDashboardMode = { viewModel.setDashboardMode(true) },
                 )
 
                 PocketTab.MODELS -> ModelsScreen(
@@ -231,8 +277,8 @@ fun PocketLlmApp(viewModel: AppViewModel) {
                     onSend = viewModel::sendPlaygroundMessage,
                     onStop = viewModel::stopPlaygroundGeneration,
                     onClear = viewModel::clearPlayground,
-                    onUpdateOptions = { systemPrompt, thinkEnabled, jsonMode ->
-                        viewModel.updatePlaygroundOptions(systemPrompt, thinkEnabled, jsonMode)
+                    onUpdateOptions = { systemPrompt, thinkEnabled, jsonMode, thinkingBudget ->
+                        viewModel.updatePlaygroundOptions(systemPrompt, thinkEnabled, jsonMode, thinkingBudget)
                     },
                 )
 

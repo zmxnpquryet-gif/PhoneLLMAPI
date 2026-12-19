@@ -469,6 +469,17 @@ private fun CatalogModelCard(
                         }
                     }
                 }
+                if (item.isDecisionModel) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Text(
+                            text = "System One",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
 
             if (ramTight) {
@@ -726,6 +737,7 @@ private fun ModelTier.labelRes(): Int = when (this) {
     ModelTier.ULTRA_LIGHT -> R.string.models_tier_ultra_light
     ModelTier.SWEET_SPOT -> R.string.models_tier_sweet_spot
     ModelTier.FLAGSHIP -> R.string.models_tier_flagship
+    ModelTier.SYSTEM_ONE -> R.string.models_tier_system_one
     ModelTier.EMBEDDING -> R.string.models_tier_embedding
 }
 
@@ -741,6 +753,11 @@ private fun catalogDescriptionRes(ollamaTag: String): Int? = when (ollamaTag) {
     "granite4.2:3b" -> R.string.catalog_desc_granite42_3b
     "exaone4:1.2b" -> R.string.catalog_desc_exaone4_12b
     "qwen3.5:0.8b" -> R.string.catalog_desc_qwen35_08b
+    "d1:3b" -> R.string.catalog_desc_d1_3b
+    "julia-1" -> R.string.catalog_desc_julia_1
+    "vllm-d3-lite" -> R.string.catalog_desc_vllm_d3_lite
+    "laya" -> R.string.catalog_desc_laya
+    "lev:4b" -> R.string.catalog_desc_lev_4b
     "embeddinggemma2" -> R.string.catalog_desc_embeddinggemma2
     "qwen3-embedding:0.6b" -> R.string.catalog_desc_qwen3_embedding_06b
     else -> null

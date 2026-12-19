@@ -89,6 +89,9 @@ data class AppSettings(
     val selectedModelId: String = "pocketllm-diagnostic:latest",
     val useDynamicColor: Boolean = true,
     val appLanguageTag: String = "",
+    val defaultThinkingEnabled: Boolean = false,
+    /** Default thinking token budget when thinking is enabled: -1 = unlimited, >0 = token cap. */
+    val defaultThinkingBudget: Int = 1024,
 )
 
 /**
@@ -114,6 +117,8 @@ fun AppSettings.toServerConfig(): ServerConfig = ServerConfig(
         defaultKeepAliveMinutes < 0 -> -1L
         else -> defaultKeepAliveMinutes.toLong() * 60_000L
     },
+    defaultThinkingEnabled = defaultThinkingEnabled,
+    defaultThinkingBudgetTokens = if (defaultThinkingEnabled) defaultThinkingBudget else 0,
 )
 
 /**
@@ -305,6 +310,14 @@ class SettingsRepository(context: Context) {
             ?: AppSettings().selectedModelId,
         useDynamicColor = p.getBoolean(KEY_USE_DYNAMIC_COLOR, AppSettings().useDynamicColor),
         appLanguageTag = p.getString(KEY_APP_LANGUAGE, AppSettings().appLanguageTag) ?: "",
+        defaultThinkingEnabled = p.getBoolean(
+            KEY_DEFAULT_THINKING_ENABLED,
+            AppSettings().defaultThinkingEnabled,
+        ),
+        defaultThinkingBudget = p.getInt(
+            KEY_DEFAULT_THINKING_BUDGET,
+            AppSettings().defaultThinkingBudget,
+        ),
     )
 
     /** Writes every field. Using one editor keeps the on-disk snapshot internally consistent. */
@@ -344,6 +357,8 @@ class SettingsRepository(context: Context) {
             .putString(KEY_SELECTED_MODEL_ID, s.selectedModelId)
             .putBoolean(KEY_USE_DYNAMIC_COLOR, s.useDynamicColor)
             .putString(KEY_APP_LANGUAGE, s.appLanguageTag)
+            .putBoolean(KEY_DEFAULT_THINKING_ENABLED, s.defaultThinkingEnabled)
+            .putInt(KEY_DEFAULT_THINKING_BUDGET, s.defaultThinkingBudget)
             .apply()
     }
 
@@ -410,5 +425,7 @@ class SettingsRepository(context: Context) {
         const val KEY_SELECTED_MODEL_ID = "selected_model_id"
         const val KEY_USE_DYNAMIC_COLOR = "use_dynamic_color"
         const val KEY_APP_LANGUAGE = "app_language_tag"
+        const val KEY_DEFAULT_THINKING_ENABLED = "default_thinking_enabled"
+        const val KEY_DEFAULT_THINKING_BUDGET = "default_thinking_budget"
     }
 }

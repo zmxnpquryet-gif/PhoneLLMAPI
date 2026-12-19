@@ -74,7 +74,7 @@ fun PlaygroundScreen(
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
-    onUpdateOptions: (systemPrompt: String?, thinkEnabled: Boolean?, jsonMode: Boolean?) -> Unit,
+    onUpdateOptions: (systemPrompt: String?, thinkEnabled: Boolean?, jsonMode: Boolean?, thinkingBudget: Int?) -> Unit,
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
     var showSystemEditor by rememberSaveable { mutableStateOf(false) }
@@ -153,13 +153,13 @@ fun PlaygroundScreen(
                 ) {
                     FilterChip(
                         selected = state.playgroundThinkEnabled,
-                        onClick = { onUpdateOptions(null, !state.playgroundThinkEnabled, null) },
+                        onClick = { onUpdateOptions(null, !state.playgroundThinkEnabled, null, null) },
                         leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(stringResource(R.string.playground_chip_thinking)) },
                     )
                     FilterChip(
                         selected = state.playgroundJsonMode,
-                        onClick = { onUpdateOptions(null, null, !state.playgroundJsonMode) },
+                        onClick = { onUpdateOptions(null, null, !state.playgroundJsonMode, null) },
                         leadingIcon = { Icon(Icons.Rounded.DataObject, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(stringResource(R.string.playground_chip_json)) },
                     )
@@ -171,10 +171,33 @@ fun PlaygroundScreen(
                     )
                 }
 
+                AnimatedVisibility(visible = state.playgroundThinkEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val budgets = listOf(
+                            256 to stringResource(R.string.thinking_effort_low),
+                            1024 to stringResource(R.string.thinking_effort_medium),
+                            4096 to stringResource(R.string.thinking_effort_high),
+                            -1 to stringResource(R.string.thinking_effort_max),
+                        )
+                        budgets.forEach { (budget, label) ->
+                            FilterChip(
+                                selected = state.playgroundThinkingBudget == budget,
+                                onClick = { onUpdateOptions(null, true, null, budget) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+
                 AnimatedVisibility(visible = showSystemEditor) {
                     OutlinedTextField(
                         value = state.playgroundSystemPrompt,
-                        onValueChange = { onUpdateOptions(it, null, null) },
+                        onValueChange = { onUpdateOptions(it, null, null, null) },
                         label = { Text(stringResource(R.string.playground_system_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,

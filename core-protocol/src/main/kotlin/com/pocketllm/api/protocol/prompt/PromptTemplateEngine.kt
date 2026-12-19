@@ -146,6 +146,78 @@ object PromptTemplateEngine {
         PromptFormat.PLAIN -> listOf("\nUser:", "\nHuman:")
     }
 
+    /**
+     * Returns the `(openTag, closeTag)` pair used for thinking blocks in [format].
+     * Gemma 4 uses `<|channel>thought` ... `<channel|>`; Qwen3/3.5, DeepSeek, EXAONE 4, and
+     * standard reasoning models use `<think>` ... `</think>`.
+     */
+    fun thinkingTags(format: PromptFormat): Pair<String, String> = when (format) {
+        PromptFormat.GEMMA4 -> "<|channel>thought" to "<channel|>"
+        else -> "<think>" to "</think>"
+    }
+
+    /** Whether [format] natively supports `<think>` or `<|channel>thought` prompt steering. */
+    fun supportsThinkingPrefill(format: PromptFormat): Boolean = when (format) {
+        PromptFormat.CHATML, PromptFormat.DEEPSEEK, PromptFormat.GEMMA4, PromptFormat.EXAONE -> true
+        else -> false
+    }
+
+    /**
+     * Adjusts an already-rendered generation prompt (including one returned by llama.cpp's
+     * native `llama_chat_apply_template`) so it honors [enableThinking] / [suppressThinking].
+     *
+     * Returns the adjusted prompt and whether generation now starts inside an open thinking block.
+     */
+    fun applyThinkingDirective(
+        renderedPrompt: String,
+        format: PromptFormat,
+        enableThinking: Boolean,
+        suppressThinking: Boolean,
+    ): Pair<String, Boolean> {
+        if (!supportsThinkingPrefill(format)) {
+            return renderedPrompt to false
+        }
+        val (openTag, closeTag) = thinkingTags(format)
+        val trimmedEnd = renderedPrompt.trimEnd()
+        val alreadyOpen = trimmedEnd.endsWith(openTag)
+        val alreadySuppressed = trimmedEnd.endsWith(closeTag)
+
+        return when {
+            enableThinking -> {
+                when {
+                    alreadyOpen -> renderedPrompt to true
+                    alreadySuppressed -> {
+                        val openIdx = renderedPrompt.lastIndexOf(openTag)
+                        if (openIdx >= 0) {
+                            (renderedPrompt.substring(0, openIdx) + "$openTag\n") to true
+                        } else {
+                            (renderedPrompt + "$openTag\n") to true
+                        }
+                    }
+                    else -> (renderedPrompt + "$openTag\n") to true
+                }
+            }
+            suppressThinking -> {
+                when {
+                    alreadySuppressed -> renderedPrompt to false
+                    alreadyOpen -> {
+                        val suffix = if (format == PromptFormat.GEMMA4) "\n$closeTag\n" else "\n\n$closeTag\n\n"
+                        (renderedPrompt + suffix) to false
+                    }
+                    else -> {
+                        val prefill = if (format == PromptFormat.GEMMA4) {
+                            "$openTag\n$closeTag\n"
+                        } else {
+                            "$openTag\n\n$closeTag\n\n"
+                        }
+                        (renderedPrompt + prefill) to false
+                    }
+                }
+            }
+            else -> renderedPrompt to alreadyOpen
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Rendering
     // ---------------------------------------------------------------------------------------------
@@ -157,9 +229,11 @@ object PromptTemplateEngine {
      *   conversation (for formats that have one).
      * @param includeBos prepend the model family's BOS token. Keep `false` when the tokenizer is
      *   called with `add_special = true`.
-     * @param enableThinking when true, open the assistant turn with an explicit `<think>` block
-     *   for formats that support reasoning (CHATML / Qwen3, DEEPSEEK / R1). Otherwise the model is
-     *   left free to emit `<think>` itself.
+     * @param enableThinking when true, open the assistant turn with an explicit thinking block
+     *   for formats that support reasoning (CHATML / Qwen3.5, DEEPSEEK / R1, GEMMA4, EXAONE).
+     * @param suppressThinking when true (and [enableThinking] is false), prefill an empty closed
+     *   thinking block so thinking-by-default models (Qwen3.5, Gemma 4, EXAONE 4, DeepSeek-R1)
+     *   answer directly without emitting reasoning tokens.
      */
     fun render(
         messages: List<PromptMessage>,
@@ -167,13 +241,14 @@ object PromptTemplateEngine {
         addGenerationPrompt: Boolean = true,
         includeBos: Boolean = false,
         enableThinking: Boolean = false,
+        suppressThinking: Boolean = false,
     ): String = when (format) {
-        PromptFormat.CHATML -> renderChatml(messages, addGenerationPrompt, enableThinking)
+        PromptFormat.CHATML -> renderChatml(messages, addGenerationPrompt, enableThinking, suppressThinking)
         PromptFormat.LLAMA3 -> renderLlama3(messages, addGenerationPrompt, includeBos)
-        PromptFormat.DEEPSEEK -> renderDeepseek(messages, addGenerationPrompt, includeBos, enableThinking)
+        PromptFormat.DEEPSEEK -> renderDeepseek(messages, addGenerationPrompt, includeBos, enableThinking, suppressThinking)
         PromptFormat.GEMMA -> renderGemma(messages, addGenerationPrompt, includeBos)
-        PromptFormat.GEMMA4 -> renderGemma4(messages, addGenerationPrompt, includeBos, enableThinking)
-        PromptFormat.EXAONE -> renderExaone(messages, addGenerationPrompt, enableThinking)
+        PromptFormat.GEMMA4 -> renderGemma4(messages, addGenerationPrompt, includeBos, enableThinking, suppressThinking)
+        PromptFormat.EXAONE -> renderExaone(messages, addGenerationPrompt, enableThinking, suppressThinking)
         PromptFormat.GRANITE -> renderGranite(messages, addGenerationPrompt)
         PromptFormat.MISTRAL -> renderMistral(messages, addGenerationPrompt, includeBos)
         PromptFormat.PLAIN -> renderPlain(messages, addGenerationPrompt)
@@ -191,6 +266,7 @@ object PromptTemplateEngine {
         messages: List<PromptMessage>,
         addGenerationPrompt: Boolean,
         enableThinking: Boolean,
+        suppressThinking: Boolean = false,
     ): String {
         val sb = StringBuilder()
         for (message in messages) {
@@ -202,6 +278,8 @@ object PromptTemplateEngine {
             sb.append("<|im_start|>assistant\n")
             if (enableThinking) {
                 sb.append("<think>\n")
+            } else if (suppressThinking) {
+                sb.append("<think>\n\n</think>\n\n")
             }
         }
         return sb.toString()
@@ -232,6 +310,7 @@ object PromptTemplateEngine {
         addGenerationPrompt: Boolean,
         includeBos: Boolean,
         enableThinking: Boolean,
+        suppressThinking: Boolean = false,
     ): String {
         val sb = StringBuilder()
         if (includeBos) sb.append("<｜begin▁of▁sentence｜>")
@@ -251,7 +330,11 @@ object PromptTemplateEngine {
 
         if (addGenerationPrompt) {
             sb.append("<｜Assistant｜>")
-            if (enableThinking) sb.append("<think>\n")
+            if (enableThinking) {
+                sb.append("<think>\n")
+            } else if (suppressThinking) {
+                sb.append("<think>\n\n</think>\n\n")
+            }
         }
         return sb.toString()
     }
@@ -312,13 +395,14 @@ object PromptTemplateEngine {
 
     /**
      * Gemma 4 format (`<|turn>role\n...<turn|>\n`). Unlike Gemma 2/3, Gemma 4 supports a native
-     * `system` role and optional `<|thought>` thinking block.
+     * `system` role and optional `<|channel>thought\n...<channel|>` thinking block.
      */
     private fun renderGemma4(
         messages: List<PromptMessage>,
         addGenerationPrompt: Boolean,
         includeBos: Boolean,
         enableThinking: Boolean,
+        suppressThinking: Boolean = false,
     ): String {
         val sb = StringBuilder()
         if (includeBos) sb.append("<bos>")
@@ -335,7 +419,9 @@ object PromptTemplateEngine {
         if (addGenerationPrompt) {
             sb.append("<|turn>model\n")
             if (enableThinking) {
-                sb.append("<|thought>\n")
+                sb.append("<|channel>thought\n")
+            } else if (suppressThinking) {
+                sb.append("<|channel>thought\n<channel|>\n")
             }
         }
         return sb.toString()
@@ -346,6 +432,7 @@ object PromptTemplateEngine {
         messages: List<PromptMessage>,
         addGenerationPrompt: Boolean,
         enableThinking: Boolean,
+        suppressThinking: Boolean = false,
     ): String {
         val sb = StringBuilder()
         for (message in messages) {
@@ -357,6 +444,8 @@ object PromptTemplateEngine {
             sb.append("[|assistant|]\n")
             if (enableThinking) {
                 sb.append("<think>\n")
+            } else if (suppressThinking) {
+                sb.append("<think>\n\n</think>\n\n")
             }
         }
         return sb.toString()

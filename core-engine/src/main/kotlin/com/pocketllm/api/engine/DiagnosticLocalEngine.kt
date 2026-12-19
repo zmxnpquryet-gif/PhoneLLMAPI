@@ -3,6 +3,7 @@ package com.pocketllm.api.engine
 import com.pocketllm.api.protocol.stream.StopSequenceFilter
 import com.pocketllm.api.protocol.stream.ThinkingDelta
 import com.pocketllm.api.protocol.stream.ThinkingStreamParser
+import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import com.pocketllm.api.protocol.token.TokenEstimator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -270,6 +271,15 @@ class DiagnosticLocalEngine(
         )
     }
 
+    override suspend fun evaluateDecision(
+        request: SystemOneRequest,
+    ): SystemOneDecisionResult = operationMutex.withLock {
+        loadedInfo ?: throw IllegalStateException("No model is loaded; load a model before evaluating System One decisions")
+        withContext(ioDispatcher) {
+            SystemOneDecisionEvaluator.evaluateDiagnostic(request)
+        }
+    }
+
     override fun cancelCurrent() {
         activeRequest?.cancelled?.set(true)
     }
@@ -322,11 +332,19 @@ class DiagnosticLocalEngine(
 
         // The parser in the stream loop converts this block into GenerationChunk.thinking, exactly
         // like a real reasoning model's `<think>` output.
-        val reasoning = buildString {
+        val fullReasoning = buildString {
             append("The PocketLLM diagnostic engine received the request")
             if (request.jsonMode) append(" in JSON mode")
+            if (request.thinkingBudgetTokens > 0) {
+                append(" with a thinking budget of ${request.thinkingBudgetTokens} tokens")
+            }
             append(". No real neural network is running; this deterministic response confirms ")
             append("that streaming and the API pipeline are connected.")
+        }
+        val reasoning = if (request.thinkingBudgetTokens in 1..64) {
+            fullReasoning.split(' ').take(request.thinkingBudgetTokens.coerceAtLeast(4)).joinToString(" ")
+        } else {
+            fullReasoning
         }
         return "<think>$reasoning</think>\n$content"
     }

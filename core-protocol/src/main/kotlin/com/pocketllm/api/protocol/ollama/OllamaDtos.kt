@@ -100,7 +100,12 @@ data class OllamaOptions(
     val stop: List<String>? = null,
     @SerialName("num_thread") val numThread: Int? = null,
     @SerialName("num_batch") val numBatch: Int? = null,
-)
+    @SerialName("thinking_budget") val thinkingBudget: Int? = null,
+    @SerialName("think_budget") val thinkBudget: Int? = null,
+) {
+    /** Resolves an optional explicit thinking token cap from either alias. */
+    fun resolvedThinkingBudget(): Int? = thinkingBudget ?: thinkBudget
+}
 
 @Serializable
 data class OllamaToolCallFunction(
@@ -135,7 +140,8 @@ data class OllamaGenerateRequest(
     val options: OllamaOptions? = null,
     val stream: Boolean = true,
     @SerialName("keep_alive") val keepAlive: JsonElement? = null,
-    val think: Boolean? = null,
+    /** Boolean (`true`/`false`), effort string (`"low"`/`"medium"`/`"high"`/`"off"`), or token budget. */
+    val think: JsonElement? = null,
 )
 
 @Serializable
@@ -163,7 +169,8 @@ data class OllamaChatRequest(
     val options: OllamaOptions? = null,
     val stream: Boolean = true,
     @SerialName("keep_alive") val keepAlive: JsonElement? = null,
-    val think: Boolean? = null,
+    /** Boolean (`true`/`false`), effort string (`"low"`/`"medium"`/`"high"`/`"off"`), or token budget. */
+    val think: JsonElement? = null,
 )
 
 @Serializable

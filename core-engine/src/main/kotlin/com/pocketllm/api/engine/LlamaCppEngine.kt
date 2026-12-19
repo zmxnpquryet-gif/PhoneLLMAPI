@@ -7,6 +7,7 @@ import com.pocketllm.api.protocol.prompt.PromptTemplateEngine
 import com.pocketllm.api.protocol.stream.StopSequenceFilter
 import com.pocketllm.api.protocol.stream.ThinkingDelta
 import com.pocketllm.api.protocol.stream.ThinkingStreamParser
+import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import com.pocketllm.api.protocol.token.TokenEstimator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -179,15 +180,35 @@ class LlamaCppEngine(
                 }
 
                 val format = resolveFormat(info)
+                val (thinkOpenTag, thinkCloseTag) = PromptTemplateEngine.thinkingTags(format)
                 val messages = buildMessages(request)
-                val promptText = resolvePromptText(handle, request, format, messages)
+                val shouldSuppressThinking = !request.enableThinking &&
+                    (request.suppressThinking || info.descriptor.supportsThinking)
+                val (promptText, startsInsideThinking) = resolvePromptText(
+                    handle = handle,
+                    request = request,
+                    format = format,
+                    messages = messages,
+                    suppressThinking = shouldSuppressThinking,
+                )
                 val stopSequences = resolveStopSequences(request, format)
-                val params = buildNativeParams(request)
+                val params = buildNativeParams(
+                    request = request,
+                    thinkOpenTag = thinkOpenTag,
+                    thinkCloseTag = thinkCloseTag,
+                    startsInsideThinking = startsInsideThinking,
+                )
                 val promptBytes = promptText.toByteArray(StandardCharsets.UTF_8)
 
                 val stopFilter = StopSequenceFilter(stopSequences)
-                val thinkingParser = if (request.enableThinking || info.descriptor.supportsThinking) {
-                    ThinkingStreamParser()
+                val thinkingParser = if (
+                    request.enableThinking || info.descriptor.supportsThinking || startsInsideThinking
+                ) {
+                    ThinkingStreamParser(
+                        openTag = thinkOpenTag,
+                        closeTag = thinkCloseTag,
+                        startsInsideThinking = startsInsideThinking,
+                    )
                 } else {
                     null
                 }
@@ -323,6 +344,28 @@ class LlamaCppEngine(
         )
     }
 
+    override suspend fun evaluateDecision(
+        request: SystemOneRequest,
+    ): SystemOneDecisionResult = operationMutex.withLock {
+        val info = loadedInfo
+        val handle = activeHandle
+        if (info == null || handle == INVALID_HANDLE) {
+            throw IllegalStateException("No model is loaded; load a model before evaluating System One decisions")
+        }
+        val format = resolveFormat(info)
+        val result = withContext(ioDispatcher) {
+            SystemOneDecisionEvaluator.evaluateNative(
+                bridge = bridge,
+                handle = handle,
+                info = info,
+                format = format,
+                request = request,
+            )
+        }
+        refreshKvCacheCount(handle, info)
+        result
+    }
+
     override fun cancelCurrent() {
         val handle = activeHandle
         if (handle == INVALID_HANDLE) return
@@ -379,10 +422,11 @@ class LlamaCppEngine(
         request: GenerationRequest,
         format: PromptFormat,
         messages: List<PromptMessage>?,
-    ): String {
+        suppressThinking: Boolean,
+    ): Pair<String, Boolean> {
         if (request.rawPrompt) {
-            request.prompt?.let { return it }
-            return messages?.joinToString("\n") { it.content } ?: ""
+            val raw = request.prompt ?: messages?.joinToString("\n") { it.content } ?: ""
+            return raw to false
         }
         if (messages != null) {
             val roles = Array(messages.size) { messages[it].role }
@@ -392,17 +436,27 @@ class LlamaCppEngine(
             } catch (_: Exception) {
                 null
             }
-            if (!nativeRendered.isNullOrBlank()) return nativeRendered
-            return PromptTemplateEngine.render(
-                messages = messages,
+            val basePrompt = if (!nativeRendered.isNullOrBlank()) {
+                nativeRendered
+            } else {
+                PromptTemplateEngine.render(
+                    messages = messages,
+                    format = format,
+                    addGenerationPrompt = true,
+                    includeBos = false,
+                    enableThinking = false,
+                    suppressThinking = false,
+                )
+            }
+            return PromptTemplateEngine.applyThinkingDirective(
+                renderedPrompt = basePrompt,
                 format = format,
-                addGenerationPrompt = true,
-                includeBos = false,
                 enableThinking = request.enableThinking,
+                suppressThinking = suppressThinking,
             )
         }
         // A plain completion prompt is passed through verbatim unless messages were supplied.
-        return request.prompt.orEmpty()
+        return request.prompt.orEmpty() to false
     }
 
     private fun resolveStopSequences(request: GenerationRequest, format: PromptFormat): List<String> =
@@ -410,7 +464,12 @@ class LlamaCppEngine(
             .filter { it.isNotEmpty() }
             .distinct()
 
-    private fun buildNativeParams(request: GenerationRequest): NativeGenParams = NativeGenParams(
+    private fun buildNativeParams(
+        request: GenerationRequest,
+        thinkOpenTag: String,
+        thinkCloseTag: String,
+        startsInsideThinking: Boolean,
+    ): NativeGenParams = NativeGenParams(
         maxTokens = request.maxTokens,
         temperature = request.temperature,
         topP = request.topP,
@@ -422,6 +481,10 @@ class LlamaCppEngine(
         frequencyPenalty = request.frequencyPenalty,
         seed = request.seed,
         jsonMode = request.jsonMode,
+        thinkingBudgetTokens = if (request.enableThinking) request.thinkingBudgetTokens else 0,
+        thinkingStartTag = thinkOpenTag,
+        thinkingEndTag = thinkCloseTag,
+        startsInsideThinking = startsInsideThinking,
     )
 
     // ---------------------------------------------------------------------------------------------

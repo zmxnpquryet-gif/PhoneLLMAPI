@@ -6,6 +6,7 @@ import com.pocketllm.api.engine.GenerationRequest
 import com.pocketllm.api.engine.ModelLifecycleManager
 import com.pocketllm.api.engine.ModelNotFoundException
 import com.pocketllm.api.protocol.ProtocolJson
+import com.pocketllm.api.protocol.ThinkingParamParser
 import com.pocketllm.api.protocol.openai.ChatChoice
 import com.pocketllm.api.protocol.openai.ChatChunkChoice
 import com.pocketllm.api.protocol.openai.ChatCompletionChunk
@@ -108,6 +109,15 @@ internal fun Route.installOpenAiCompatRoutes(
             it.equals("json_object", ignoreCase = true) || it.equals("json_schema", ignoreCase = true)
         } ?: false
         val maxTok = (req.maxCompletionTokens ?: req.maxTokens ?: 512).coerceIn(1, 16_384)
+        val descriptor = lifecycle.findModel(req.model)
+        val thinking = ThinkingParamParser.resolve(
+            think = req.think,
+            reasoningEffort = req.reasoningEffort,
+            enableThinking = req.enableThinking,
+            thinkingBudget = req.thinkingBudget,
+            defaultEnabled = cfg.defaultThinkingEnabled && (descriptor?.supportsThinking != false),
+            defaultBudgetTokens = cfg.defaultThinkingBudgetTokens,
+        )
         val genReq = GenerationRequest(
             modelId = req.model,
             messages = req.messages.map { PromptMessage(role = it.role, content = it.content?.asPlainText().orEmpty()) },
@@ -119,7 +129,9 @@ internal fun Route.installOpenAiCompatRoutes(
             seed = req.seed ?: -1,
             stopSequences = req.stop.orEmpty(),
             jsonMode = jsonMode,
-            enableThinking = lifecycle.findModel(req.model)?.supportsThinking == true,
+            enableThinking = thinking.enabled,
+            thinkingBudgetTokens = thinking.budgetTokens,
+            suppressThinking = thinking.explicitlyDisabled,
         )
 
         if (req.stream) {
@@ -477,6 +489,17 @@ internal fun Route.installOpenAiCompatRoutes(
                 latencyMs = System.currentTimeMillis() - startedMs,
                 promptTokens = out.promptTokens,
             ),
+        )
+    }
+
+    post("/v1/systemone") {
+        call.handleSystemOneRequest(
+            path = "/v1/systemone",
+            isOpenAi = true,
+            lifecycle = lifecycle,
+            configProvider = configProvider,
+            guard = guard,
+            logStore = logStore,
         )
     }
 }

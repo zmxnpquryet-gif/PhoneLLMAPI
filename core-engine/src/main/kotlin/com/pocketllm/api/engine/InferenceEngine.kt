@@ -1,5 +1,6 @@
 package com.pocketllm.api.engine
 
+import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -30,6 +31,9 @@ interface InferenceEngine {
     fun generate(request: GenerationRequest): Flow<GenerationEvent>
 
     suspend fun embed(inputs: List<String>): EmbeddingOutput
+
+    /** Evaluates a System One typed decision request (`choice`, `score`, `noul`). */
+    suspend fun evaluateDecision(request: SystemOneRequest): SystemOneDecisionResult
 
     /** Requests cancellation of the currently running generation, if any. */
     fun cancelCurrent()

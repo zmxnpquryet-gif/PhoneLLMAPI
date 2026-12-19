@@ -1,6 +1,7 @@
 package com.pocketllm.api.engine
 
 import com.pocketllm.api.protocol.prompt.PromptMessage
+import com.pocketllm.api.protocol.systemone.SystemOneAnswer
 
 /**
  * KV cache element storage type used by the native llama.cpp context.
@@ -40,6 +41,7 @@ data class ModelDescriptor(
     val contextLength: Int = 4096,
     val supportsThinking: Boolean = false,
     val isEmbedding: Boolean = false,
+    val isDecisionModel: Boolean = false,
     val isBuiltInDiagnostic: Boolean = false,
 )
 
@@ -78,6 +80,10 @@ data class GenerationRequest(
     val stopSequences: List<String> = emptyList(),
     val jsonMode: Boolean = false,
     val enableThinking: Boolean = false,
+    /** `0` = off, `-1` = unlimited when enabled, `> 0` = max thinking tokens before closing. */
+    val thinkingBudgetTokens: Int = -1,
+    /** Explicitly suppress `<think>` on thinking-capable models when [enableThinking] is false. */
+    val suppressThinking: Boolean = false,
 )
 
 /**
@@ -128,6 +134,14 @@ data class EmbeddingOutput(
     val totalDurationNs: Long,
 )
 
+/** Result of a System One typed decision request (`POST /v1/systemone`). */
+data class SystemOneDecisionResult(
+    val answers: Map<String, SystemOneAnswer>,
+    val inputTokens: Int,
+    val outputTokens: Int = 1,
+    val totalDurationNs: Long = 0L,
+)
+
 /** Metadata reported by the native llama.cpp model loader. */
 data class NativeModelMetadata(
     val vocabSize: Int = 0,
@@ -139,6 +153,16 @@ data class NativeModelMetadata(
     val chatTemplate: String? = null,
     val architecture: String? = null,
     val description: String? = null,
+    /** Value of `<arch>.decision.type` for System One models (`laya`, `lfm2-d1`, `vllm-d3`, `lev`, ...). */
+    val decisionType: String? = null,
+    /** Value of `<arch>.decision.max_head_tokens` for marker-based encoder decision models. */
+    val decisionMaxHeadTokens: Int = 0,
+    /** Temperature table from `<arch>.decision.temperature.*` keys. */
+    val decisionTemperatures: Map<String, Float> = emptyMap(),
+    /** Special token spellings for marker-based decision models (`bos`, `sep`, `mask`). */
+    val decisionBosToken: String? = null,
+    val decisionSepToken: String? = null,
+    val decisionMaskToken: String? = null,
 )
 
 /** State of the model currently held by an [InferenceEngine]. */
