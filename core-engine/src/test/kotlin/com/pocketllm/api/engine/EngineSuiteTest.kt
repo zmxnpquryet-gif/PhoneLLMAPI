@@ -1,0 +1,389 @@
+package com.pocketllm.api.engine
+
+import com.pocketllm.api.protocol.ProtocolJson
+import com.pocketllm.api.protocol.prompt.PromptMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class EngineSuiteTest {
+
+    private class FakeLlamaBridge(
+        private val tokenPieces: List<ByteArray> = listOf("안녕".toByteArray(), "하세요!".toByteArray()),
+        private val delayPerPieceMs: Long = 0L,
+        private val kvReused: Int = 12,
+    ) : LlamaBridge {
+        val cancelCalls = AtomicInteger(0)
+        val unloadCalls = AtomicInteger(0)
+        val clearKvCalls = AtomicInteger(0)
+        var lastDecodeThreads = -1
+        var lastPrefillThreads = -1
+        var lastBigCoreMask = -1L
+        private var kvTokens = 0
+        private val cancelled = AtomicBoolean(false)
+
+        override fun isNativeLibraryLoaded(): Boolean = true
+        override fun initBackend(nativeLibDir: String?): Boolean = true
+        override fun loadModel(path: String, config: ModelLoadConfig): Long = 42L
+        override fun unloadModel(handle: Long) {
+            unloadCalls.incrementAndGet()
+            kvTokens = 0
+        }
+
+        override fun getModelMetadata(handle: Long): NativeModelMetadata = NativeModelMetadata(
+            vocabSize = 151936,
+            trainContextLength = 32768,
+            embeddingDim = 1536,
+            layerCount = 28,
+            parameterCount = 1_700_000_000L,
+            modelSizeBytes = 1_100_000_000L,
+            chatTemplate = null,
+            architecture = "qwen3",
+            description = "Qwen3 1.7B Q4_K_M",
+        )
+
+        override fun updateThreads(handle: Long, decodeThreads: Int, prefillThreads: Int, bigCoreMask: Long) {
+            lastDecodeThreads = decodeThreads
+            lastPrefillThreads = prefillThreads
+            lastBigCoreMask = bigCoreMask
+        }
+
+        override fun clearKvCache(handle: Long) {
+            clearKvCalls.incrementAndGet()
+            kvTokens = 0
+        }
+
+        override fun getKvCacheTokenCount(handle: Long): Int = kvTokens
+
+        override fun applyChatTemplate(
+            handle: Long,
+            roles: Array<String>,
+            contents: Array<String>,
+            addAssistant: Boolean,
+        ): String? = null
+
+        override fun generateStream(
+            handle: Long,
+            promptUtf8: ByteArray,
+            params: NativeGenParams,
+            callback: NativeTokenCallback,
+        ): NativeGenStats {
+            cancelled.set(false)
+            var emitted = 0
+            for (piece in tokenPieces) {
+                if (cancelled.get()) break
+                if (delayPerPieceMs > 0L) Thread.sleep(delayPerPieceMs)
+                if (cancelled.get()) break
+                emitted++
+                if (!callback.onToken(piece)) {
+                    break
+                }
+            }
+            kvTokens = 20 + emitted
+            return NativeGenStats(
+                promptTokens = 20,
+                completionTokens = emitted,
+                kvReusedTokens = kvReused,
+                promptEvalDurationNs = 25_000_000L,
+                evalDurationNs = 50_000_000L,
+                stoppedByEog = !cancelled.get(),
+                cancelled = cancelled.get(),
+            )
+        }
+
+        override fun cancel(handle: Long) {
+            cancelled.set(true)
+            cancelCalls.incrementAndGet()
+        }
+
+        override fun embed(handle: Long, textUtf8: ByteArray): FloatArray = floatArrayOf(0.6f, 0.8f)
+
+        override fun getBackendInfo(): String = "CPU (ARMv9.2+I8MM+DOTPROD)"
+    }
+
+    private fun testGgufDescriptor(id: String = "qwen3:1.7b") = ModelDescriptor(
+        id = id,
+        displayName = "Qwen3 1.7B",
+        filePath = "/tmp/qwen3-1.7b.gguf",
+        sizeBytes = 1_100_000_000L,
+        digest = "sha256:test",
+        modifiedAtIso = "2026-12-18T00:00:00Z",
+        family = "Qwen3",
+        parameterSize = "1.7B",
+        quantization = "Q4_K_M",
+        contextLength = 32768,
+        supportsThinking = true,
+    )
+
+    @Test
+    fun `LlamaCppEngine reassembles split multi-byte UTF-8 Korean and emoji pieces cleanly`() = runTest {
+        val full = "안녕하세요 🚀".toByteArray(Charsets.UTF_8)
+        // Split right inside multi-byte Hangul and 4-byte emoji sequences.
+        val pieces = listOf(
+            full.copyOfRange(0, 2),
+            full.copyOfRange(2, 5),
+            full.copyOfRange(5, full.size - 2),
+            full.copyOfRange(full.size - 2, full.size),
+        )
+        val bridge = FakeLlamaBridge(tokenPieces = pieces, kvReused = 15)
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+
+        val events = engine.generate(
+            GenerationRequest(
+                modelId = "qwen3:1.7b",
+                messages = listOf(PromptMessage("user", "인사해줘")),
+            ),
+        ).toList()
+
+        val text = events.filterIsInstance<GenerationEvent.Token>().joinToString("") { it.chunk.text }
+        val done = events.filterIsInstance<GenerationEvent.Done>().single()
+        assertEquals("안녕하세요 🚀", text)
+        assertEquals(15, done.metrics.kvCacheReusedTokens)
+        assertEquals(20, done.metrics.promptEvalCount)
+        assertEquals("stop", done.finishReason)
+    }
+
+    @Test
+    fun `LlamaCppEngine separates thinking tags and halts native stream immediately on stop sequence`() = runTest {
+        val pieces = listOf(
+            "<thi", "nk>먼저 생각", "하기</th", "ink>\n정답은 42", " STOP", " 이후 텍스트",
+        ).map { it.toByteArray(Charsets.UTF_8) }
+        val bridge = FakeLlamaBridge(tokenPieces = pieces)
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+
+        val events = engine.generate(
+            GenerationRequest(
+                modelId = "qwen3:1.7b",
+                messages = listOf(PromptMessage("user", "질문")),
+                stopSequences = listOf("STOP"),
+                enableThinking = true,
+            ),
+        ).toList()
+
+        val content = events.filterIsInstance<GenerationEvent.Token>().joinToString("") { it.chunk.text }
+        val thinking = events.filterIsInstance<GenerationEvent.Token>().joinToString("") { it.chunk.thinking }
+        assertEquals("먼저 생각하기", thinking)
+        assertEquals("정답은 42 ", content)
+        assertFalse(content.contains("STOP"))
+        assertFalse(content.contains("이후"))
+    }
+
+    @Test
+    fun `LlamaCppEngine propagates cancellation to native bridge`() = runTest {
+        val pieces = List(50) { "토큰$it ".toByteArray(Charsets.UTF_8) }
+        val bridge = FakeLlamaBridge(tokenPieces = pieces, delayPerPieceMs = 20L)
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+
+        val received = AtomicInteger(0)
+        val job = launch {
+            engine.generate(
+                GenerationRequest(modelId = "qwen3:1.7b", prompt = "길게 써줘", rawPrompt = true),
+            ).collect {
+                if (received.incrementAndGet() >= 2) {
+                    throw CancellationException("client closed socket")
+                }
+            }
+        }
+        job.join()
+        assertTrue(bridge.cancelCalls.get() >= 1, "expected bridge.cancel to be invoked on disconnect")
+    }
+
+    @Test
+    fun `LlamaCppEngine forwards threads, kv clear, embed, and unload`() = runTest {
+        val bridge = FakeLlamaBridge()
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+
+        engine.updateThreads(decodeThreads = 3, prefillThreads = 5, bigCoreMask = 0xF0L)
+        assertEquals(3, bridge.lastDecodeThreads)
+        assertEquals(5, bridge.lastPrefillThreads)
+        assertEquals(0xF0L, bridge.lastBigCoreMask)
+
+        val emb = engine.embed(listOf("hello world"))
+        assertEquals(1, emb.embeddings.size)
+        assertEquals(listOf(0.6f, 0.8f), emb.embeddings[0])
+
+        engine.clearKvCache()
+        assertEquals(1, bridge.clearKvCalls.get())
+
+        engine.unloadModel()
+        assertEquals(1, bridge.unloadCalls.get())
+        assertFalse(engine.isLoaded())
+    }
+
+    @Test
+    fun `DiagnosticLocalEngine supports JSON mode, thinking, maxTokens, and normalized embeddings`() = runTest {
+        val engine = DiagnosticLocalEngine(tokenDelayMs = 0L)
+        engine.loadModel(createDiagnosticDescriptor(), ModelLoadConfig())
+
+        // JSON mode returns valid parseable JSON object
+        val jsonEvents = engine.generate(
+            GenerationRequest(
+                modelId = DIAGNOSTIC_MODEL_ID,
+                messages = listOf(PromptMessage("user", "서울 추천")),
+                jsonMode = true,
+                maxTokens = 256,
+            ),
+        ).toList()
+        val jsonText = jsonEvents.filterIsInstance<GenerationEvent.Token>().joinToString("") { it.chunk.text }
+        val parsed = ProtocolJson.json.parseToJsonElement(jsonText).jsonObject
+        assertNotNull(parsed)
+
+        // Thinking mode emits thinking delta separate from content
+        val thinkEvents = engine.generate(
+            GenerationRequest(
+                modelId = DIAGNOSTIC_MODEL_ID,
+                messages = listOf(PromptMessage("user", "설명해줘")),
+                enableThinking = true,
+                maxTokens = 256,
+            ),
+        ).toList()
+        val thinking = thinkEvents.filterIsInstance<GenerationEvent.Token>().joinToString("") { it.chunk.thinking }
+        val content = thinkEvents.filterIsInstance<GenerationEvent.Token>().joinToString("") { it.chunk.text }
+        assertTrue(thinking.isNotBlank())
+        assertTrue(content.isNotBlank())
+        assertFalse(content.contains("<think>"))
+
+        // maxTokens truncates with length finish reason
+        val shortEvents = engine.generate(
+            GenerationRequest(modelId = DIAGNOSTIC_MODEL_ID, prompt = "test", maxTokens = 3),
+        ).toList()
+        val done = shortEvents.filterIsInstance<GenerationEvent.Done>().single()
+        assertEquals("length", done.finishReason)
+        assertTrue(done.metrics.evalCount <= 3)
+
+        // Deterministic unit-norm embeddings
+        val emb1 = engine.embed(listOf("스마트폰 LLM"))
+        val emb2 = engine.embed(listOf("스마트폰 LLM"))
+        assertEquals(emb1.embeddings[0], emb2.embeddings[0])
+        assertEquals(DiagnosticLocalEngine.EMBEDDING_DIM, emb1.embeddings[0].size)
+        val norm = sqrt(emb1.embeddings[0].sumOf { (it * it).toDouble() })
+        assertTrue(abs(norm - 1.0) < 1e-4, "expected L2 unit norm, got $norm")
+    }
+
+    @Test
+    fun `InferenceScheduler serializes slots, rejects overflow, and cleans up on cancel`() = runTest {
+        val scheduler = InferenceScheduler(maxQueueSize = 1, queueTimeoutMs = 5_000L)
+        val inFlight = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+
+        // Verify strict single-slot exclusion
+        val jobs = (1..2).map {
+            async {
+                scheduler.withInferenceSlot {
+                    val cur = inFlight.incrementAndGet()
+                    maxConcurrent.accumulateAndGet(cur, ::maxOf)
+                    delay(30)
+                    inFlight.decrementAndGet()
+                }
+            }
+        }
+        jobs.awaitAll()
+        assertEquals(1, maxConcurrent.get())
+        assertEquals(0, scheduler.snapshot.value.activeCount)
+        assertEquals(0, scheduler.snapshot.value.queuedCount)
+        assertEquals(2L, scheduler.snapshot.value.totalCompleted)
+
+        // Verify bounded queue overflow -> QueueFullException
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val holder = launch {
+            scheduler.withInferenceSlot {
+                started.complete(Unit)
+                gate.await()
+            }
+        }
+        started.await()
+
+        val queued = launch {
+            scheduler.withInferenceSlot {
+                delay(10)
+            }
+        }
+        delay(20)
+
+        assertFailsWith<QueueFullException> {
+            scheduler.withInferenceSlot { }
+        }
+        assertTrue(scheduler.snapshot.value.totalRejected >= 1L)
+
+        gate.complete(Unit)
+        holder.join()
+        queued.join()
+        assertEquals(0, scheduler.snapshot.value.activeCount)
+        assertEquals(0, scheduler.snapshot.value.queuedCount)
+    }
+
+    @Test
+    fun `ModelLifecycleManager caches model, runs preLoadHook, and honors keep_alive=0 unload`() = runTest {
+        val preLoadCount = AtomicInteger(0)
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(
+            llamaBridge = bridge,
+            preLoadHook = { preLoadCount.incrementAndGet() },
+            diagnosticTokenDelayMs = 0L,
+        )
+        manager.registerModels(listOf(testGgufDescriptor()))
+
+        // Exact + case-insensitive lookup
+        assertNotNull(manager.findModel("qwen3:1.7b"))
+        assertNotNull(manager.findModel("QWEN3:1.7B"))
+        assertNotNull(manager.findModel(DIAGNOSTIC_MODEL_ID))
+
+        // First load invokes preLoadHook; second load reuses loaded model (loadDurationNs == 0)
+        manager.ensureLoaded("qwen3:1.7b")
+        assertEquals(1, preLoadCount.get())
+        manager.ensureLoaded("qwen3:1.7b")
+        assertEquals(1, preLoadCount.get())
+        assertEquals(0L, manager.lastLoadDurationNs.value)
+
+        // keep_alive = 0 unloads immediately after generation finishes
+        val events = manager.generate(
+            request = GenerationRequest(modelId = DIAGNOSTIC_MODEL_ID, prompt = "ping"),
+            keepAliveMs = 0L,
+        ).toList()
+        assertTrue(events.any { it is GenerationEvent.Done })
+        assertNull(manager.loadedModel.value)
+
+        manager.shutdown()
+    }
+
+    @Test
+    fun `RamBudgetAdvisor computes KV savings and recommends profile configs`() {
+        val f16 = RamBudgetAdvisor.estimateBytes(1_000_000_000L, 4096, KvCacheType.F16, availableRamBytes = 8_000_000_000L)
+        val q8 = RamBudgetAdvisor.estimateBytes(1_000_000_000L, 4096, KvCacheType.Q8_0, availableRamBytes = 8_000_000_000L)
+        val q4 = RamBudgetAdvisor.estimateBytes(1_000_000_000L, 4096, KvCacheType.Q4_0, availableRamBytes = 8_000_000_000L)
+
+        assertTrue(q4.kvCacheBytes < q8.kvCacheBytes)
+        assertTrue(q8.kvCacheBytes < f16.kvCacheBytes)
+        assertTrue(q8.fitsComfortably)
+
+        val tight = RamBudgetAdvisor.estimateBytes(3_000_000_000L, 8192, KvCacheType.F16, availableRamBytes = 2_000_000_000L)
+        assertFalse(tight.fitsComfortably)
+        assertNotNull(tight.warning)
+
+        val lowRamCfg = RamBudgetAdvisor.recommendConfig(OptimizationProfile.ULTRA_LOW_RAM, 4, 6, 0xF0L, 2048)
+        assertEquals(KvCacheType.Q4_0, lowRamCfg.kvCacheType)
+        assertEquals(2048, lowRamCfg.contextLength)
+    }
+}

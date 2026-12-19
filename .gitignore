@@ -1,0 +1,30 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+*/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android / NDK / CMake
+local.properties
+app/.cxx/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.so
+captures/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
+*.hprof

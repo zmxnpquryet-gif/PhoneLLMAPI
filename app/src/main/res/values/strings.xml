@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PocketLLM</string>
+    <string name="notification_channel_name">PocketLLM API 서버</string>
+    <string name="notification_channel_desc">스마트폰 로컬 LLM API 서버 실행 및 WakeLock 상태 표시</string>
+    <string name="notification_action_stop">서버 중지</string>
+    <string name="notification_action_reclaim">RAM 정리</string>
+</resources>

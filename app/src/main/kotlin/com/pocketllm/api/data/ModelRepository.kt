@@ -1,0 +1,950 @@
+package com.pocketllm.api.data
+
+import android.content.Context
+import android.net.Uri
+import com.pocketllm.api.engine.ModelDescriptor
+import com.pocketllm.api.protocol.ollama.OllamaPullProgress
+import com.pocketllm.api.server.ModelCatalogBridge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext as kCoroutineContext
+
+/**
+ * Live state of one model download. Keyed by [modelTag] (the Ollama-style catalog tag).
+ *
+ * [status] is one of `downloading`, `verifying`, `completed`, `cancelled` or `failed`.
+ * [fraction] is safe to use for a progress bar even before the total size is known.
+ */
+data class DownloadProgress(
+    val modelTag: String,
+    val fileName: String,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val bytesPerSec: Long = 0L,
+    val status: String = "downloading",
+    val error: String? = null,
+) {
+    /** Download completion in `0f..1f`; zero while the total size is unknown. */
+    val fraction: Float
+        get() = if (totalBytes > 0L) {
+            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
+/**
+ * Owns every model file the app has locally: curated catalog downloads from Hugging Face,
+ * user-imported `.gguf` files via the Storage Access Framework, and deletion. It implements
+ * [ModelCatalogBridge] so the embedded Ollama-compatible server can drive pull/delete requests
+ * through the same code path as the UI.
+ *
+ * Files live in `filesDir/models`. Downloads stream to a `.part` file and are atomically renamed
+ * to `*.gguf` only after their 4-byte `GGUF` magic header has been verified, so the scan and the
+ * engine never see a partially written model. Every successful scan/import/delete re-publishes
+ * [localModels] and invokes [onModelsRegistered] so the model lifecycle manager can refresh its
+ * installed set.
+ *
+ * @param context any context; the application context is retained.
+ * @param onModelsRegistered callback fired with the full, freshly scanned list after every scan.
+ * @param downloadClient HTTP client used for model downloads (injected for tests).
+ */
+class ModelRepository(
+    context: Context,
+    private val onModelsRegistered: (List<ModelDescriptor>) -> Unit = {},
+    private val downloadClient: OkHttpClient = defaultDownloadClient(),
+) : ModelCatalogBridge {
+
+    private val appContext: Context = context.applicationContext
+
+    /** Directory holding every local `.gguf`, `.part` and `.meta.json` file. */
+    val modelsDir: File = File(appContext.filesDir, "models")
+
+    private val _localModels = MutableStateFlow<List<ModelDescriptor>>(emptyList())
+
+    /** Locally present models, sorted by file name; refreshed by [scanLocalModels]. */
+    val localModels: StateFlow<List<ModelDescriptor>> = _localModels.asStateFlow()
+
+    private val _downloads = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
+
+    /** Per-tag download progress for catalog pulls and direct-URL pulls. */
+    val downloads: StateFlow<Map<String, DownloadProgress>> = _downloads.asStateFlow()
+
+    /** Producer coroutine of each in-flight download, keyed by model tag, for cancellation. */
+    private val activeDownloads = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    private val scanLock = Any()
+
+    /**
+     * Scans [modelsDir] for `*.gguf` files, validates the `GGUF` magic header, computes a fast
+     * digest (SHA-256 of the first 64 KiB plus the file size) and builds a [ModelDescriptor] for
+     * every valid file. Catalog file names map to their curated metadata; other files get a
+     * sidecar tag if present, or infer their family/quantization/parameter size from the file name.
+     *
+     * Files without a valid `GGUF` header are skipped (never deleted). Duplicate ids are made
+     * unique with a numeric suffix. The result is published to [localModels] and passed to
+     * [onModelsRegistered].
+     */
+    fun scanLocalModels(): List<ModelDescriptor> {
+        ensureModelsDir()
+        val models: List<ModelDescriptor> = synchronized(scanLock) {
+            val files = modelsDir.listFiles { file ->
+                file.isFile && file.name.endsWith(".gguf", ignoreCase = true)
+            }?.sortedBy { it.name.lowercase() }.orEmpty()
+
+            val usedIds = HashSet<String>()
+            val descriptors = ArrayList<ModelDescriptor>(files.size)
+            for (file in files) {
+                val descriptor = buildDescriptor(file, usedIds) ?: continue
+                descriptors.add(descriptor)
+            }
+            _localModels.value = descriptors
+            descriptors
+        }
+        onModelsRegistered(models)
+        return models
+    }
+
+    /**
+     * Returns the local descriptor matching [modelName] by id/tag, display name or file name.
+     * `:latest` is accepted as an alias of a tag without a variant.
+     */
+    fun findLocalModel(modelName: String): ModelDescriptor? {
+        val query = modelName.trim()
+        if (query.isEmpty()) return null
+        val normalized = query.removeSuffix(":latest")
+        return _localModels.value.firstOrNull { descriptorMatches(it, query, normalized) }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Downloads
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Downloads a catalog model to [modelsDir] and streams Ollama-style progress.
+     *
+     * HTTP `Range` resume is supported: bytes already present in `<fileName>.part` are reused
+     * and a `Range: bytes=<size>-` request is sent. If the server ignores the range (HTTP 200)
+     * the partial file is restarted from zero; HTTP 416 also triggers one clean restart. Progress
+     * is emitted every ~256 KiB. The terminal event is `OllamaPullProgress(status = "success")`.
+     *
+     * Cancelling collection, or calling [cancelDownload] for the tag, stops the transfer and
+     * leaves the `.part` file in place for a later resume. Errors are rethrown after recording
+     * the failure in [downloads].
+     */
+    fun downloadCatalogModel(item: CatalogModel): Flow<OllamaPullProgress> = channelFlow {
+        val tag = item.ollamaTag
+        val producerJob = kCoroutineContext.job
+        activeDownloads.put(tag, producerJob)?.let { previous ->
+            if (previous !== producerJob) {
+                previous.cancel(CancellationException("Download superseded for $tag"))
+            }
+        }
+        try {
+            _downloads.update { current ->
+                // A brand-new download resets any stale estimate; resumed bytes are picked up below.
+                current + (tag to DownloadProgress(
+                    modelTag = tag,
+                    fileName = item.fileName,
+                    downloadedBytes = 0L,
+                    totalBytes = item.approxBytes.coerceAtLeast(0L),
+                ))
+            }
+            send(
+                OllamaPullProgress(
+                    status = "pulling",
+                    total = item.approxBytes.takeIf { it > 0L },
+                    completed = 0L,
+                ),
+            )
+            runCatalogDownload(item) { progress -> send(progress) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            _downloads.update { current ->
+                val progress = current[tag] ?: DownloadProgress(tag, item.fileName, 0L, 0L)
+                current + (tag to progress.copy(
+                    status = "failed",
+                    error = t.message?.takeIf { it.isNotBlank() } ?: "Download failed",
+                    bytesPerSec = 0L,
+                ))
+            }
+            throw t
+        } finally {
+            // Only the producer that still owns the slot may clean it up; a newer download for the
+            // same tag (or cancelDownload, which removes the entry first) owns the state now.
+            if (activeDownloads[tag] === producerJob) {
+                activeDownloads.remove(tag)
+                if (!kCoroutineContext.isActive) {
+                    withContext(NonCancellable) {
+                        _downloads.update { current ->
+                            val progress = current[tag] ?: return@update current
+                            if (progress.status == "downloading" || progress.status == "verifying") {
+                                current + (tag to progress.copy(status = "cancelled", bytesPerSec = 0L))
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Stops an in-flight download for [ollamaTag]. The partial `.part` file is kept so the next
+     * pull resumes. Calling this when nothing is downloading is a no-op.
+     */
+    fun cancelDownload(ollamaTag: String) {
+        val tag = ollamaTag.trim()
+        val job = activeDownloads.remove(tag)
+        _downloads.update { current ->
+            val progress = current[tag] ?: return@update current
+            if (progress.status == "downloading" || progress.status == "verifying") {
+                current + (tag to progress.copy(status = "cancelled", bytesPerSec = 0L))
+            } else {
+                current
+            }
+        }
+        job?.cancel(CancellationException("Download cancelled by user: $tag"))
+    }
+
+    /**
+     * Ollama-compatible pull entry point. [modelName] can be a catalog tag/display name/file name,
+     * or a direct `http(s)://.../model.gguf` URL (for example a Hugging Face `resolve/main` link).
+     * The returned flow ends with an `OllamaPullProgress(status = "success")` event.
+     */
+    override fun pullModel(modelName: String): Flow<OllamaPullProgress> {
+        val query = modelName.trim()
+        if (query.isEmpty()) {
+            return flow<OllamaPullProgress> {
+                throw IllegalArgumentException("Model name must not be empty")
+            }
+        }
+
+        ModelCatalog.findByTagOrName(query)?.let { catalogModel ->
+            return downloadCatalogModel(catalogModel)
+        }
+
+        if (isDirectGgufUrl(query)) {
+            val fileName = fileNameFromUrl(query)
+                ?: return flow<OllamaPullProgress> {
+                    throw IllegalArgumentException("Cannot determine a GGUF file name from URL: $query")
+                }
+            // A URL that points at a catalog file keeps the curated metadata (and its tag).
+            ModelCatalog.findByFileName(fileName)?.let { catalogModel ->
+                return downloadCatalogModel(catalogModel.copy(directDownloadUrl = query))
+            }
+            val baseName = stripGgufSuffix(fileName)
+            val synthetic = CatalogModel(
+                ollamaTag = baseName,
+                displayName = baseName,
+                repoId = "direct-url",
+                fileName = fileName,
+                directDownloadUrl = query,
+                approxBytes = 0L,
+                paramSize = inferParamSize(fileName),
+                quantization = inferQuantization(fileName),
+                family = inferFamily(fileName),
+                contextLength = 4096,
+                minRamGb = 0.0,
+                supportsThinking = inferThinking(fileName),
+                isEmbeddingModel = inferEmbedding(fileName),
+                tier = if (inferEmbedding(fileName)) ModelTier.EMBEDDING else ModelTier.SWEET_SPOT,
+                descriptionKo = "URL에서 직접 다운로드한 GGUF 모델",
+            )
+            return downloadCatalogModel(synthetic)
+        }
+
+        return flow<OllamaPullProgress> {
+            throw IllegalArgumentException(
+                "Unknown model '$modelName'. Use a catalog tag such as 'qwen3:1.7b' or a direct .gguf URL.",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Import / delete
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Copies a user-picked document into [modelsDir]. The copy goes through a temporary file and
+     * is rejected cleanly (as a failed [Result]) when it does not start with the `GGUF` magic
+     * header, so non-model files never appear in the local list or get handed to the engine.
+     *
+     * [suggestedName] may be a human name (`my-model`), a file name (`my-model.gguf`) or an
+     * Ollama-style tag (`my-model:latest`). The final file name is sanitized and made unique; a
+     * `<file>.meta.json` sidecar records the tag/display name for non-catalog files.
+     */
+    suspend fun importFromUri(uri: Uri, suggestedName: String? = null): Result<ModelDescriptor> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(doImport(uri, suggestedName))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+
+    /**
+     * Deletes the local `.gguf` file matching [modelName] (tag, display name or file name) along
+     * with its `.part` and sidecar metadata, then rescans. Returns whether a `.gguf` file was
+     * actually removed.
+     */
+    override suspend fun deleteModel(modelName: String): Boolean = withContext(Dispatchers.IO) {
+        val query = modelName.trim()
+        if (query.isEmpty()) return@withContext false
+        val normalized = query.removeSuffix(":latest")
+        val files = LinkedHashSet<File>()
+
+        for (descriptor in _localModels.value) {
+            if (!descriptorMatches(descriptor, query, normalized)) continue
+            val file = descriptor.filePath?.let(::File) ?: continue
+            if (isDirectChildOfModelsDir(file) && file.name.endsWith(".gguf", ignoreCase = true)) {
+                files.add(file)
+            }
+        }
+
+        // Catalog entries whose model was never scanned (for example after a manual copy).
+        ModelCatalog.findByTagOrName(query)?.let { catalogModel ->
+            safeModelFile(catalogModel.fileName)?.takeIf { it.exists() }?.let(files::add)
+        }
+        // Raw file name queries.
+        if (query.endsWith(".gguf", ignoreCase = true)) {
+            safeModelFile(query)?.takeIf { it.exists() }?.let(files::add)
+        } else {
+            safeModelFile("$query.gguf")?.takeIf { it.exists() }?.let(files::add)
+        }
+
+        var removed = false
+        for (file in files) {
+            if (isDirectChildOfModelsDir(file) && file.exists() && file.delete()) {
+                removed = true
+                metaFile(file).delete()
+                File(file.parentFile, file.name + ".part").delete()
+            }
+        }
+        if (removed) scanLocalModels()
+        removed
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Internals: download
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Executes one download including resume handling, GGUF verification, atomic finalisation
+     * and the follow-up scan. Emits progress through [emit]; the terminal event is success.
+     */
+    private suspend fun runCatalogDownload(
+        item: CatalogModel,
+        emit: suspend (OllamaPullProgress) -> Unit,
+    ) {
+        val tag = item.ollamaTag
+        ensureModelsDir()
+        val target = safeModelFile(item.fileName)
+            ?: throw IOException("Invalid model file name: ${item.fileName}")
+
+        if (target.exists() && hasGgufMagic(target)) {
+            val size = target.length()
+            scanLocalModels()
+            _downloads.update { current ->
+                current + (tag to DownloadProgress(tag, item.fileName, size, size, 0L, "completed", null))
+            }
+            emit(OllamaPullProgress(status = "success", total = size, completed = size))
+            return
+        }
+        if (target.exists()) {
+            // A leftover file without the GGUF header can never be loaded; replace it.
+            target.delete()
+        }
+
+        val part = File(target.parentFile, target.name + ".part")
+        var existing = if (part.exists()) part.length() else 0L
+
+        _downloads.update { current ->
+            val progress = current[tag] ?: DownloadProgress(tag, item.fileName, 0L, 0L)
+            current + (tag to progress.copy(
+                downloadedBytes = existing,
+                totalBytes = if (item.approxBytes > existing) item.approxBytes else existing,
+                status = "downloading",
+                bytesPerSec = 0L,
+                error = null,
+            ))
+        }
+
+        var lastTotal = if (item.approxBytes > existing) item.approxBytes else existing
+        val onChunk: suspend (downloaded: Long, total: Long, bytesPerSec: Long) -> Unit =
+            { downloaded, total, bytesPerSec ->
+                if (total > 0L) lastTotal = total
+                _downloads.update { current ->
+                    val progress = current[tag] ?: DownloadProgress(tag, item.fileName, 0L, 0L)
+                    current + (tag to progress.copy(
+                        downloadedBytes = downloaded,
+                        totalBytes = total,
+                        bytesPerSec = bytesPerSec,
+                        status = "downloading",
+                    ))
+                }
+                emit(
+                    OllamaPullProgress(
+                        status = "pulling",
+                        digest = null,
+                        total = total.takeIf { it > 0L },
+                        completed = downloaded,
+                    ),
+                )
+            }
+
+        var allowRestart = true
+        var finished = false
+        while (!finished) {
+            val requestBuilder = Request.Builder()
+                .url(item.directDownloadUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/octet-stream")
+            if (existing > 0L) requestBuilder.header("Range", "bytes=$existing-")
+            val request = requestBuilder.build()
+
+            var restart = false
+            downloadClient.newCall(request).execute().use { response ->
+                when {
+                    response.code == 416 && existing > 0L && allowRestart -> {
+                        // The partial file is at or past the remote size and unusable: start over.
+                        part.delete()
+                        existing = 0L
+                        lastTotal = item.approxBytes.coerceAtLeast(0L)
+                        allowRestart = false
+                        restart = true
+                    }
+
+                    response.code == 416 -> throw IOException(
+                        "Download rejected (HTTP 416) for ${item.fileName}",
+                    )
+
+                    response.code == 206 -> {
+                        val startOffset = parseContentRangeStart(response.header("Content-Range")) ?: existing
+                        if (startOffset != existing) {
+                            // The server picked a different resume offset than requested.
+                            if (startOffset > existing) {
+                                throw IOException(
+                                    "Server resumed at $startOffset but only $existing bytes are local",
+                                )
+                            }
+                            RandomAccessFile(part, "rw").use { it.setLength(startOffset) }
+                        }
+                        existing = transferBody(
+                            item = item,
+                            response = response,
+                            part = part,
+                            append = startOffset > 0L,
+                            startOffset = startOffset,
+                            onProgress = onChunk,
+                        )
+                        finished = true
+                    }
+
+                    response.code == 200 -> {
+                        // Full body. If a range was requested the server ignored it; rewrite the
+                        // partial file from zero so the bytes stay contiguous.
+                        existing = transferBody(
+                            item = item,
+                            response = response,
+                            part = part,
+                            append = false,
+                            startOffset = 0L,
+                            onProgress = onChunk,
+                        )
+                        finished = true
+                    }
+
+                    else -> throw IOException(
+                        "Download failed for ${item.fileName}: HTTP ${response.code} ${response.message}",
+                    )
+                }
+            }
+            if (restart) continue
+        }
+
+        val totalAfter = if (lastTotal > existing) lastTotal else existing
+        _downloads.update { current ->
+            val progress = current[tag] ?: DownloadProgress(tag, item.fileName, 0L, 0L)
+            current + (tag to progress.copy(
+                downloadedBytes = existing,
+                totalBytes = totalAfter,
+                bytesPerSec = 0L,
+                status = "verifying",
+            ))
+        }
+        emit(OllamaPullProgress(status = "verifying sha256 digest", total = totalAfter, completed = existing))
+
+        if (!hasGgufMagic(part)) {
+            part.delete()
+            throw IOException(
+                "Downloaded file is not a valid GGUF model (missing 'GGUF' magic header): ${item.fileName}",
+            )
+        }
+        if (target.exists()) target.delete()
+        if (!part.renameTo(target)) {
+            throw IOException("Failed to finalise model file ${target.name}")
+        }
+
+        val size = target.length()
+        scanLocalModels()
+        _downloads.update { current ->
+            current + (tag to DownloadProgress(tag, item.fileName, size, size, 0L, "completed", null))
+        }
+        emit(OllamaPullProgress(status = "success", total = size, completed = size))
+    }
+
+    /**
+     * Streams [response]'s body into [part] in 64 KiB chunks, calling [onProgress] at the start
+     * of the transfer, every ~256 KiB and at the end. Returns the total number of bytes now on
+     * disk for this model (resume offset + bytes written).
+     */
+    private suspend fun transferBody(
+        item: CatalogModel,
+        response: Response,
+        part: File,
+        append: Boolean,
+        startOffset: Long,
+        onProgress: suspend (downloaded: Long, total: Long, bytesPerSec: Long) -> Unit,
+    ): Long {
+        val body = response.body
+        val contentLength = body.contentLength()
+        val rangeTotal = parseContentRangeTotal(response.header("Content-Range"))
+        val total = when {
+            rangeTotal != null && rangeTotal > 0L -> rangeTotal
+            contentLength > 0L -> startOffset + contentLength
+            item.approxBytes > 0L -> item.approxBytes
+            else -> 0L
+        }
+
+        val startedNanos = System.nanoTime()
+        var downloaded = startOffset
+        var bytesSinceEmit = 0L
+        val buffer = ByteArray(BUFFER_BYTES)
+
+        onProgress(downloaded, total, 0L)
+
+        body.byteStream().use { input ->
+            FileOutputStream(part, append).use { output ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    output.write(buffer, 0, read)
+                    downloaded += read
+                    bytesSinceEmit += read
+                    if (bytesSinceEmit >= EMIT_EVERY_BYTES) {
+                        bytesSinceEmit = 0L
+                        onProgress(downloaded, total, bytesPerSecond(downloaded - startOffset, startedNanos))
+                    }
+                }
+                output.flush()
+            }
+        }
+        onProgress(downloaded, total, bytesPerSecond(downloaded - startOffset, startedNanos))
+        return downloaded
+    }
+
+    private fun bytesPerSecond(bytesTransferredThisSession: Long, startedNanos: Long): Long {
+        val elapsedNanos = System.nanoTime() - startedNanos
+        return if (elapsedNanos > 0L && bytesTransferredThisSession > 0L) {
+            (bytesTransferredThisSession * 1_000_000_000L) / elapsedNanos
+        } else {
+            0L
+        }
+    }
+
+    private fun parseContentRangeStart(header: String?): Long? {
+        if (header == null) return null
+        return CONTENT_RANGE_REGEX.find(header)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long? {
+        if (header == null) return null
+        return CONTENT_RANGE_REGEX.find(header)?.groupValues?.getOrNull(3)?.toLongOrNull()
+    }
+
+    private fun isDirectGgufUrl(value: String): Boolean {
+        val lower = value.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+        val path = value.substringBefore('?').substringBefore('#')
+        return path.endsWith(".gguf", ignoreCase = true)
+    }
+
+    private fun fileNameFromUrl(url: String): String? {
+        val path = url.substringBefore('?').substringBefore('#')
+        val raw = path.substringAfterLast('/').trim()
+        if (raw.isEmpty()) return null
+        val base = sanitizeBase(stripGgufSuffix(raw))
+        return "$base.gguf"
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Internals: scan / descriptor construction
+    // ---------------------------------------------------------------------------------------
+
+    private fun buildDescriptor(file: File, usedIds: MutableSet<String>): ModelDescriptor? {
+        if (!hasGgufMagic(file)) return null
+
+        val catalogModel = ModelCatalog.findByFileName(file.name)
+        val meta = readMeta(file)
+
+        val baseId = catalogModel?.ollamaTag
+            ?: meta?.tag?.takeIf { it.isNotBlank() }
+            ?: file.nameWithoutExtension
+        var id = baseId
+        var suffix = 2
+        while (!usedIds.add(id)) {
+            id = "$baseId-${suffix++}"
+        }
+
+        val family = catalogModel?.family
+            ?: inferFamily(file.name).takeIf { it != UNKNOWN_FAMILY }
+            ?: DEFAULT_FAMILY
+
+        return ModelDescriptor(
+            id = id,
+            displayName = catalogModel?.displayName
+                ?: meta?.displayName?.takeIf { it.isNotBlank() }
+                ?: file.nameWithoutExtension,
+            filePath = file.absolutePath,
+            sizeBytes = file.length(),
+            digest = fastDigest(file),
+            modifiedAtIso = Instant.ofEpochMilli(file.lastModified()).toString(),
+            family = family,
+            parameterSize = catalogModel?.paramSize ?: inferParamSize(file.name),
+            quantization = catalogModel?.quantization ?: inferQuantization(file.name),
+            contextLength = catalogModel?.contextLength ?: DEFAULT_CONTEXT_LENGTH,
+            supportsThinking = catalogModel?.supportsThinking ?: inferThinking(file.name),
+            isEmbedding = catalogModel?.isEmbeddingModel ?: inferEmbedding(file.name),
+            isBuiltInDiagnostic = false,
+        )
+    }
+
+    /**
+     * Fast, stable content digest: SHA-256 over the first 64 KiB followed by the decimal file
+     * size. It catches truncation and most corruption without reading multi-gigabyte models.
+     */
+    private fun fastDigest(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            var remaining = 64 * 1024L
+            while (remaining > 0L) {
+                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+                remaining -= read
+            }
+        }
+        digest.update(file.length().toString().toByteArray(Charsets.UTF_8))
+        return "sha256:" + digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun hasGgufMagic(file: File): Boolean {
+        if (!file.isFile || file.length() < GGUF_MAGIC.size) return false
+        return try {
+            file.inputStream().use { input ->
+                val header = ByteArray(GGUF_MAGIC.size)
+                var offset = 0
+                while (offset < header.size) {
+                    val read = input.read(header, offset, header.size - offset)
+                    if (read <= 0) return false
+                    offset += read
+                }
+                header.contentEquals(GGUF_MAGIC)
+            }
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Internals: import helpers
+    // ---------------------------------------------------------------------------------------
+
+    private suspend fun doImport(uri: Uri, suggestedName: String?): ModelDescriptor {
+        ensureModelsDir()
+        val temp = File(modelsDir, ".import-${UUID.randomUUID()}.part")
+        try {
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: throw IOException("Unable to open the selected file")
+            input.use { source ->
+                FileOutputStream(temp).use { sink ->
+                    source.copyTo(sink)
+                }
+            }
+
+            if (!hasGgufMagic(temp)) {
+                throw IOException("Selected file is not a GGUF model (missing 'GGUF' magic header)")
+            }
+
+            val rawName = suggestedName?.trim()?.takeUnless { it.isEmpty() }
+                ?: uri.lastPathSegment?.replace('\\', '/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "imported-${System.currentTimeMillis()}"
+            val rawBase = rawName.replace('\\', '/').substringAfterLast('/').trim()
+            val rawTag: String? = if (rawBase.endsWith(".gguf", ignoreCase = true)) {
+                stripGgufSuffix(rawBase)
+            } else {
+                rawBase
+            }
+            val base = sanitizeBase(rawBase)
+            val targetName = uniqueGgufFileName(base)
+            val target = safeModelFile(targetName)
+                ?: throw IOException("Invalid import file name: $targetName")
+            val tag = uniqueImportTag(rawTag, targetName)
+
+            if (!temp.renameTo(target)) {
+                throw IOException("Failed to store imported model as ${target.name}")
+            }
+            writeMeta(target, tag, tag ?: base)
+
+            val models = scanLocalModels()
+            return models.firstOrNull { it.filePath == target.absolutePath }
+                ?: throw IOException("Imported model '${target.name}' could not be verified")
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    private fun uniqueGgufFileName(base: String): String {
+        var candidate = "$base.gguf"
+        var suffix = 2
+        while (File(modelsDir, candidate).exists()) {
+            candidate = "$base-$suffix.gguf"
+            suffix++
+        }
+        return candidate
+    }
+
+    /**
+     * Makes an imported tag unique. A tag that names a different catalog entry is suffixed with
+     * `-custom` so a user-imported file can never shadow a curated model; duplicate ids get a
+     * numeric suffix.
+     */
+    private fun uniqueImportTag(rawTag: String?, fileName: String): String? {
+        var tag = rawTag?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val takenIds = _localModels.value.map { it.id.lowercase() }.toMutableSet()
+
+        fun conflicts(candidate: String): Boolean {
+            if (candidate.lowercase() in takenIds) return true
+            val catalogModel = ModelCatalog.findByTagOrName(candidate) ?: return false
+            return !catalogModel.fileName.equals(fileName, ignoreCase = true)
+        }
+
+        if (!conflicts(tag)) return tag
+        val base = "$tag-custom"
+        tag = base
+        var suffix = 2
+        while (conflicts(tag)) {
+            tag = "$base-$suffix"
+            suffix++
+        }
+        return tag
+    }
+
+    private fun sanitizeBase(raw: String): String {
+        val name = raw.trim().replace('\\', '/').substringAfterLast('/')
+        val stripped = stripGgufSuffix(name)
+        val cleaned = buildString(stripped.length) {
+            for (ch in stripped) {
+                val safe = ch.code < 128 && (ch.isLetterOrDigit() || ch == '.' || ch == '_' || ch == '-')
+                append(if (safe) ch else '_')
+            }
+        }
+        return cleaned.trim('.', '_').take(100).ifEmpty { "model-${System.currentTimeMillis()}" }
+    }
+
+    private fun stripGgufSuffix(name: String): String =
+        if (name.endsWith(".gguf", ignoreCase = true)) name.dropLast(".gguf".length) else name
+
+    // ---------------------------------------------------------------------------------------
+    // Internals: sidecar metadata
+    // ---------------------------------------------------------------------------------------
+
+    private data class SidecarMeta(val tag: String?, val displayName: String?)
+
+    private fun metaFile(ggufFile: File): File = File(ggufFile.parentFile, ggufFile.name + ".meta.json")
+
+    private fun readMeta(ggufFile: File): SidecarMeta? {
+        val file = metaFile(ggufFile)
+        if (!file.isFile) return null
+        return try {
+            val json = JSONObject(file.readText(Charsets.UTF_8))
+            SidecarMeta(
+                tag = json.optString("tag", "").takeIf { it.isNotBlank() },
+                displayName = json.optString("displayName", "").takeIf { it.isNotBlank() },
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeMeta(ggufFile: File, tag: String?, displayName: String?) {
+        if (tag.isNullOrBlank() && displayName.isNullOrBlank()) return
+        val json = JSONObject()
+        if (!tag.isNullOrBlank()) json.put("tag", tag)
+        if (!displayName.isNullOrBlank()) json.put("displayName", displayName)
+        try {
+            metaFile(ggufFile).writeText(json.toString(), Charsets.UTF_8)
+        } catch (_: IOException) {
+            // The model itself is still valid; the sidecar only adds a nicer id/name.
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Internals: file safety and filename inference
+    // ---------------------------------------------------------------------------------------
+
+    private fun ensureModelsDir() {
+        if (!modelsDir.exists() && !modelsDir.mkdirs() && !modelsDir.isDirectory) {
+            throw IOException("Cannot create models directory: ${modelsDir.absolutePath}")
+        }
+    }
+
+    /** Returns a file directly inside [modelsDir] or null for traversal attempts. */
+    private fun safeModelFile(name: String): File? {
+        if (name.isBlank() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) {
+            return null
+        }
+        return try {
+            val dir = modelsDir.canonicalFile
+            val candidate = File(dir, name).canonicalFile
+            if (candidate.parentFile == dir) candidate else null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun isDirectChildOfModelsDir(file: File): Boolean = try {
+        val dir = modelsDir.canonicalFile
+        file.canonicalFile.parentFile == dir
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun descriptorMatches(descriptor: ModelDescriptor, query: String, normalized: String): Boolean {
+        if (descriptor.id.equals(query, ignoreCase = true)) return true
+        if (descriptor.id.equals(normalized, ignoreCase = true)) return true
+        if (descriptor.displayName.equals(query, ignoreCase = true)) return true
+        if (descriptor.displayName.equals(normalized, ignoreCase = true)) return true
+        val path = descriptor.filePath?.let(::File) ?: return false
+        return path.name.equals(query, ignoreCase = true) ||
+            path.name.equals("$query.gguf", ignoreCase = true) ||
+            path.nameWithoutExtension.equals(query, ignoreCase = true) ||
+            path.nameWithoutExtension.equals(normalized, ignoreCase = true) ||
+            path.nameWithoutExtension.equals(query.removeSuffix(".gguf"), ignoreCase = true)
+    }
+
+    /** Best-effort family detection from a GGUF file name. */
+    private fun inferFamily(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            "qwen3.5" in lower -> "Qwen3.5"
+            "qwen3" in lower -> "Qwen3"
+            "qwen2.5" in lower -> "Qwen2.5"
+            "qwen2" in lower -> "Qwen2"
+            "qwen" in lower -> "Qwen"
+            "gemma-4" in lower || "gemma4" in lower || "gemma_4" in lower -> "Gemma 4"
+            "gemma-3" in lower || "gemma3" in lower || "gemma_3" in lower -> "Gemma 3"
+            "gemma-2" in lower || "gemma2" in lower -> "Gemma 2"
+            "gemma" in lower -> "Gemma"
+            "deepseek-r1" in lower || "deepseek_r1" in lower -> "DeepSeek-R1"
+            "deepseek" in lower -> "DeepSeek"
+            "llama-3.2" in lower || "llama3.2" in lower -> "Llama 3.2"
+            "llama-3.1" in lower || "llama3.1" in lower -> "Llama 3.1"
+            "llama-3" in lower || "llama3" in lower -> "Llama 3"
+            "llama" in lower -> "Llama"
+            "smollm2" in lower || "smol_lm2" in lower -> "SmolLM2"
+            "smollm" in lower -> "SmolLM"
+            "nomic" in lower -> "Nomic Embed"
+            "phi-4" in lower || "phi4" in lower -> "Phi 4"
+            "phi-3" in lower || "phi3" in lower -> "Phi 3"
+            "mistral" in lower -> "Mistral"
+            else -> UNKNOWN_FAMILY
+        }
+    }
+
+    private fun inferQuantization(fileName: String): String {
+        val stem = stripGgufSuffix(fileName)
+        return QUANT_REGEX.find(stem)?.value?.uppercase() ?: "unknown"
+    }
+
+    private fun inferParamSize(fileName: String): String {
+        val stem = stripGgufSuffix(fileName)
+        return PARAM_REGEX.find(stem)?.groupValues?.getOrNull(1)?.uppercase() ?: ""
+    }
+
+    private fun inferThinking(fileName: String): Boolean {
+        val lower = fileName.lowercase()
+        return "qwen3" in lower || "deepseek-r1" in lower || "deepseek_r1" in lower ||
+            "gemma-4" in lower || "gemma4" in lower || "gemma_4" in lower || "thinking" in lower
+    }
+
+    private fun inferEmbedding(fileName: String): Boolean {
+        val lower = fileName.lowercase()
+        return "embed" in lower || "bge-" in lower || "gte-" in lower || "e5-" in lower ||
+            "mxbai" in lower || "all-minilm" in lower
+    }
+
+    companion object {
+        private const val USER_AGENT = "PocketLLM/1.0 (Android; GGUF downloader)"
+        private const val BUFFER_BYTES = 64 * 1024
+        private const val EMIT_EVERY_BYTES = 256L * 1024L
+        private const val DEFAULT_CONTEXT_LENGTH = 4096
+        private const val DEFAULT_FAMILY = "llama"
+        private const val UNKNOWN_FAMILY = "GGUF"
+        private val GGUF_MAGIC = byteArrayOf(0x47, 0x47, 0x55, 0x46) // "GGUF"
+        private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""")
+        private val QUANT_REGEX = Regex(
+            """(?i)(IQ\d+[_A-Z0-9]*|Q\d+_K(?:_[A-Z0-9]+)?|Q\d+_\d+|Q\d+_K|Q8_0|F16|BF16|F32)""",
+        )
+        private val PARAM_REGEX = Regex(
+            """(?i)(?:^|[-_])(E\d+B|\d+(?:\.\d+)?B|\d+(?:\.\d+)?M)(?=[-_]|\.gguf|$)""",
+        )
+    }
+}
+
+/**
+ * Default download client: no overall call timeout (models are multi-gigabyte) but reasonable
+ * connect/read timeouts so a stalled connection fails instead of hanging forever.
+ */
+private fun defaultDownloadClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(30, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS)
+    .followRedirects(true)
+    .followSslRedirects(true)
+    .retryOnConnectionFailure(true)
+    .build()

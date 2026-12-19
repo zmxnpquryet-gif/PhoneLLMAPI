@@ -1,0 +1,740 @@
+package com.pocketllm.api.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.os.Build
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.pocketllm.api.PocketLlmApplication
+import com.pocketllm.api.R
+import com.pocketllm.api.data.AppSettings
+import com.pocketllm.api.data.toServerConfig
+import com.pocketllm.api.server.ServerState
+import com.pocketllm.api.system.WakeLockStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Keeps the embedded PocketLLM HTTP API server alive as a `dataSync` foreground service.
+ *
+ * Responsibilities:
+ *  - Promote to the foreground *immediately* on [ACTION_START] with an ongoing, M3-styled status
+ *    notification (URL, loaded model, tok/s, WakeLock/Shizuku state, plus `서버 중지` and
+ *    `RAM 정리` actions).
+ *  - Acquire the extreme WakeLock set (CPU + optional low-latency Wi-Fi + mDNS multicast), apply
+ *    the optional Shizuku Turbo boost, start `LlmApiServer` and advertise over mDNS.
+ *  - Run a 5-second health monitor loop that adapts decode/prefill thread budgets, renews the
+ *    WakeLock every 15 minutes and keeps the notification live.
+ *  - On [ACTION_STOP] / [onDestroy], tear everything down in order and leave the foreground state.
+ *  - On [onTrimMemory] under critical memory pressure, drop the KV cache without crashing.
+ *
+ * The service never calls `ModelLifecycleManager.shutdown()`: that call is terminal for the
+ * container. Stopping the server only clears the KV cache; the loaded model releases itself via
+ * keep-alive expiry, so the user can start the server again in the same process.
+ */
+class LlmServerForegroundService : Service() {
+
+    private val app: PocketLlmApplication
+        get() = application as PocketLlmApplication
+
+    /** Main-thread scope for start/monitor/stop orchestration. */
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Independent scope so best-effort suspending cleanup in [onDestroy] is never cancelled. */
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val isRunning = AtomicBoolean(false)
+    private val isStopping = AtomicBoolean(false)
+
+    private var startupJob: Job? = null
+    private var monitorJob: Job? = null
+    private var stopJob: Job? = null
+
+    /** True once the HTTP server has been started (and the port resolved). */
+    @Volatile
+    private var serverReady: Boolean = false
+
+    /** Actual bound port (useful when the configured port was `0` for an ephemeral bind). */
+    @Volatile
+    private var boundPort: Int = 0
+
+    private var contentPendingIntent: PendingIntent? = null
+    private var stopPendingIntent: PendingIntent? = null
+    private var reclaimPendingIntent: PendingIntent? = null
+
+    // ---------------------------------------------------------------------------------------------
+    // Lifecycle
+    // ---------------------------------------------------------------------------------------------
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        contentPendingIntent = buildLaunchPendingIntent()
+        stopPendingIntent = buildActionPendingIntent(ACTION_STOP, REQUEST_STOP)
+        reclaimPendingIntent = buildActionPendingIntent(ACTION_RECLAIM_RAM, REQUEST_RECLAIM)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action ?: ACTION_START) {
+            ACTION_START -> handleStart()
+            ACTION_STOP -> handleStop()
+            ACTION_RECLAIM_RAM -> handleReclaimRam()
+            else -> Log.w(TAG, "Ignoring unknown action: ${intent?.action}")
+        }
+        // START_STICKY: if the process is killed while running, the system re-delivers a null
+        // intent, which we treat as ACTION_START.
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Best-effort last-resort cleanup when the service is destroyed without going through
+     * [ACTION_STOP] (system kill, app force-stop, ...). Every step here is idempotent, so it is
+     * safe to run again after a graceful stop.
+     */
+    override fun onDestroy() {
+        isRunning.set(false)
+        serverReady = false
+        monitorJob?.cancel()
+        monitorJob = null
+        startupJob?.cancel()
+        startupJob = null
+        stopJob?.cancel()
+        stopJob = null
+
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            .onFailure { Log.w(TAG, "stopForeground failed in onDestroy", it) }
+
+        val c = runCatching { app.container }.getOrNull()
+        if (c != null) {
+            runCatching { c.mdnsAdvertiser.stop() }
+                .onFailure { Log.w(TAG, "mDNS stop failed in onDestroy", it) }
+            runCatching { c.server.stop() }
+                .onFailure { Log.w(TAG, "Server stop failed in onDestroy", it) }
+            runCatching { c.wakeLockManager.release() }
+                .onFailure { Log.w(TAG, "WakeLock release failed in onDestroy", it) }
+            // releaseBoost() is suspending: run it on an independent scope so destruction never
+            // blocks the main thread and the call is not lost to scope cancellation.
+            cleanupScope.launch {
+                runCatching {
+                    withTimeoutOrNull(SHIZUKU_RELEASE_TIMEOUT_MS) { c.shizukuManager.releaseBoost() }
+                }.onFailure { Log.w(TAG, "Shizuku release failed in onDestroy", it) }
+            }
+        }
+
+        boundPort = 0
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    /**
+     * Android 15+ calls this when a `dataSync` foreground service reaches its time limit. The
+     * server is stopped gracefully instead of letting the system crash the app.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timed out (startId=$startId, fgsType=$fgsType); stopping")
+        handleStop()
+    }
+
+    /**
+     * Free the KV cache immediately when the process is under critical memory pressure. The
+     * loaded model itself is left to the lifecycle manager (unloading it here would race with
+     * in-flight requests); this call only releases the KV buffers and never throws.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            val c = runCatching { app.container }.getOrNull() ?: return
+            runCatching { c.lifecycle.clearKvCache() }
+                .onFailure { Log.w(TAG, "clearKvCache failed at trim level $level", it) }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // ACTION_START
+    // ---------------------------------------------------------------------------------------------
+
+    private fun handleStart() {
+        if (isRunning.get()) {
+            // Already running (or still starting): make sure the notification reflects the latest
+            // live state without restarting anything.
+            serviceScope.launch { refreshNotification() }
+            return
+        }
+        if (!isRunning.compareAndSet(false, true)) return
+
+        isStopping.set(false)
+        serverReady = false
+        boundPort = 0
+
+        // Cancel any start/monitor/stop work still around from a previous cycle.
+        startupJob?.cancel()
+        startupJob = null
+        monitorJob?.cancel()
+        monitorJob = null
+        stopJob?.cancel()
+        stopJob = null
+
+        val initialSettings = runCatching { app.container.settingsRepository.settings.value }
+            .getOrDefault(AppSettings())
+
+        // Promote to the foreground BEFORE doing any heavy work (Ktor start, Shizuku binder,
+        // WakeLock acquisition). This is what gives us the 10-minute+ execution budget.
+        if (!promoteToForeground(initialSettings)) {
+            Log.e(TAG, "Unable to enter the foreground state; aborting server start")
+            isRunning.set(false)
+            stopSelf()
+            return
+        }
+
+        startupJob = serviceScope.launch {
+            try {
+                startServerInternal()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to start PocketLLM API server", t)
+                handleStartupFailure(t)
+            }
+        }
+    }
+
+    private suspend fun startServerInternal() {
+        val c = app.container
+        val settings = c.settingsRepository.settings.value
+
+        // 1. Extreme WakeLock: CPU + optional Wi-Fi low-latency + mDNS multicast lock.
+        if (settings.enableStrongWakeLock) {
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    c.wakeLockManager.acquire(
+                        enableWifiLock = settings.enableWifiLowLatencyLock,
+                        enableMulticastLock = settings.enableMdns,
+                    )
+                }
+            }.onFailure { Log.w(TAG, "WakeLock acquire failed", it) }
+        }
+
+        // 2. Optional Shizuku Turbo: fixed-perf mode and own-process CPU affinity. (The RAM
+        //    reclaim before each real model load is handled by ModelLifecycleManager's
+        //    pre-load hook, so it is not duplicated here.)
+        if (settings.enableShizukuTurbo) {
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    val boosted = c.shizukuManager.applyBoost(settings.shizukuFixedPerfMode)
+                    if (boosted) {
+                        c.shizukuManager.optimizeOwnProcess(c.cpuTopology.bigCoreMask)
+                    } else {
+                        Log.w(TAG, "Shizuku boost unavailable; continuing without turbo")
+                    }
+                }
+            }.onFailure { Log.w(TAG, "Shizuku turbo setup failed", it) }
+        }
+
+        // 3. Start the embedded HTTP server (Ktor CIO; returns immediately).
+        withContext(Dispatchers.Default) {
+            c.server.start(settings.toServerConfig())
+        }
+
+        // 4. Resolve the actual bound port (handles port = 0 ephemeral binds) and remember it for
+        //    mDNS and the notification URL.
+        val resolvedPort = runCatching {
+            withContext(Dispatchers.Default) {
+                withTimeoutOrNull(PORT_RESOLVE_TIMEOUT_MS) { c.server.resolvedPort() }
+            }
+        }.getOrNull()
+        boundPort = resolvedPort?.takeIf { it > 0 } ?: settings.port
+        serverReady = c.server.state.value is ServerState.Running
+
+        // 5. Advertise on the LAN only when listening on the wildcard address.
+        if (settings.enableMdns && settings.host == WILDCARD_HOST) {
+            runCatching {
+                withContext(Dispatchers.Default) { c.mdnsAdvertiser.start(boundPort, MDNS_SERVICE_NAME) }
+            }.onFailure { Log.w(TAG, "mDNS registration failed", it) }
+        }
+
+        refreshNotification()
+        startMonitorLoop()
+    }
+
+    /**
+     * Orderly teardown after a start failure: show the error briefly, release anything that was
+     * partially acquired and leave the foreground state so no zombie notification remains.
+     */
+    private suspend fun handleStartupFailure(t: Throwable) {
+        val c = runCatching { app.container }.getOrNull()
+        val message = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+        runCatching { notifySafely(buildNotification(statusOverride = "서버 시작 실패: $message")) }
+
+        if (c != null) {
+            runCatching { withContext(Dispatchers.Default) { c.mdnsAdvertiser.stop() } }
+            runCatching { withContext(Dispatchers.Default) { c.server.stop() } }
+            runCatching { withTimeoutOrNull(SHIZUKU_RELEASE_TIMEOUT_MS) { c.shizukuManager.releaseBoost() } }
+            runCatching { withContext(Dispatchers.Default) { c.wakeLockManager.release() } }
+        }
+
+        serverReady = false
+        boundPort = 0
+        isRunning.set(false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun promoteToForeground(settings: AppSettings): Boolean {
+        val notification = buildNotification(settings = settings, statusOverride = null)
+        return try {
+            // Android 14+ (API 34+): use specialUse to avoid the 6-hour-per-24h dataSync FGS timeout
+            // for an always-on local LLM API server; API 29-33 fall back to dataSync.
+            val fgsType = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                else -> 0
+            }
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                fgsType,
+            )
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "startForeground failed", t)
+            false
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Live monitor loop
+    // ---------------------------------------------------------------------------------------------
+
+    private fun startMonitorLoop() {
+        monitorJob?.cancel()
+        monitorJob = serviceScope.launch {
+            var lastWakeLockRenewAt = SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(MONITOR_INTERVAL_MS)
+                if (!isRunning.get()) break
+                try {
+                    val c = app.container
+                    val settings = c.settingsRepository.settings.value
+
+                    // Refresh device health off the main thread (binder reads, rate-limited
+                    // internally by DeviceHealthMonitor).
+                    val health = withContext(Dispatchers.Default) { c.healthMonitor.refresh() }
+
+                    if (settings.enableAdaptiveThreads) {
+                        val bigCoreMask = if (settings.pinBigCores) c.cpuTopology.bigCoreMask else 0L
+                        c.lifecycle.applyThermalThreadBudget(
+                            health.recommendedDecodeThreads,
+                            health.recommendedPrefillThreads,
+                            bigCoreMask,
+                        )
+                    }
+
+                    // Refresh the WakeLock timeout (locks are acquired with a finite timeout)
+                    // once every 15 minutes. ExtremeWakeLockManager also has its own watchdog;
+                    // calling renewIfHeld() is idempotent and only acts while the lock is held.
+                    val now = SystemClock.elapsedRealtime()
+                    if (settings.enableStrongWakeLock && now - lastWakeLockRenewAt >= WAKE_LOCK_RENEW_INTERVAL_MS) {
+                        runCatching { c.wakeLockManager.renewIfHeld() }
+                            .onFailure { Log.w(TAG, "WakeLock renew failed", it) }
+                        lastWakeLockRenewAt = now
+                    }
+
+                    // Keep URL / model / tok/s / WakeLock / Shizuku status live.
+                    refreshNotification()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Monitor tick failed", t)
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // ACTION_RECLAIM_RAM
+    // ---------------------------------------------------------------------------------------------
+
+    private fun handleReclaimRam() {
+        serviceScope.launch {
+            try {
+                val c = app.container
+                val settings = c.settingsRepository.settings.value
+
+                // Always safe: drop KV cache memory without unloading the model or cancelling
+                // in-flight generation.
+                runCatching { withContext(Dispatchers.Default) { c.lifecycle.clearKvCache() } }
+                    .onFailure { Log.w(TAG, "clearKvCache failed during reclaim", it) }
+
+                // Optional Shizuku page-cache reclaim. Only attempted when turbo is enabled; a
+                // failure simply means no extra RAM could be freed.
+                var reclaimedMb = 0
+                if (settings.enableShizukuTurbo) {
+                    reclaimedMb = runCatching {
+                        withTimeoutOrNull(RECLAIM_TIMEOUT_MS) {
+                            withContext(Dispatchers.Default) { c.shizukuManager.reclaimRamBeforeModelLoad() }
+                        }
+                    }.getOrNull() ?: 0
+                }
+
+                if (isRunning.get()) {
+                    val detail = buildString {
+                        append("RAM 정리 완료 (KV 캐시 해제")
+                        if (reclaimedMb > 0) append(" · ${reclaimedMb}MB 확보")
+                        append(")")
+                    }
+                    val notification = withContext(Dispatchers.Default) {
+                        buildNotification(
+                            settings = c.settingsRepository.settings.value,
+                            statusOverride = detail,
+                        )
+                    }
+                    notifySafely(notification)
+                    // Return to the live status view after a short while.
+                    launch {
+                        delay(RECLAIM_STATUS_VISIBLE_MS)
+                        if (isRunning.get()) refreshNotification()
+                    }
+                } else {
+                    // Service was started only for this action: nothing to keep alive.
+                    stopSelf()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(TAG, "RAM reclaim failed", t)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // ACTION_STOP
+    // ---------------------------------------------------------------------------------------------
+
+    private fun handleStop() {
+        if (!isStopping.compareAndSet(false, true)) return
+
+        isRunning.set(false)
+        serverReady = false
+        monitorJob?.cancel()
+        monitorJob = null
+        startupJob?.cancel()
+        startupJob = null
+        stopJob?.cancel()
+
+        // Keep the foreground notification until teardown finishes, then remove it and stop.
+        stopJob = serviceScope.launch {
+            cleanupRuntime()
+            // A new ACTION_START may have superseded this stop while cleanup was running.
+            if (isRunning.get()) return@launch
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    /** Graceful teardown shared by ACTION_STOP and start-failure handling. Idempotent. */
+    private suspend fun cleanupRuntime() {
+        val c = runCatching { app.container }.getOrNull() ?: return
+
+        // 1. Stop advertising on the LAN.
+        runCatching { withContext(Dispatchers.Default) { c.mdnsAdvertiser.stop() } }
+            .onFailure { Log.w(TAG, "mDNS stop failed", it) }
+
+        // 2. Stop the HTTP server (closes sockets; in-flight requests get the grace period).
+        runCatching { withContext(Dispatchers.Default) { c.server.stop() } }
+            .onFailure { Log.w(TAG, "Server stop failed", it) }
+
+        // 3. Release the optional Shizuku Turbo boost.
+        runCatching { withTimeoutOrNull(SHIZUKU_RELEASE_TIMEOUT_MS) { c.shizukuManager.releaseBoost() } }
+            .onFailure { Log.w(TAG, "Shizuku release failed", it) }
+
+        // 4. Free KV cache memory. The model stays governed by keep-alive expiry; shutdown() is
+        //    deliberately not called because it is terminal for the container.
+        runCatching { withContext(Dispatchers.Default) { c.lifecycle.clearKvCache() } }
+            .onFailure { Log.w(TAG, "KV cache clear failed", it) }
+
+        // 5. Release CPU / Wi-Fi low-latency / multicast locks.
+        runCatching { withContext(Dispatchers.Default) { c.wakeLockManager.release() } }
+            .onFailure { Log.w(TAG, "WakeLock release failed", it) }
+
+        boundPort = 0
+        serverReady = false
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Notification
+    // ---------------------------------------------------------------------------------------------
+
+    private suspend fun refreshNotification() {
+        val settings = runCatching { app.container.settingsRepository.settings.value }
+            .getOrDefault(AppSettings())
+        val notification = withContext(Dispatchers.Default) {
+            buildNotification(settings = settings, statusOverride = null)
+        }
+        notifySafely(notification)
+    }
+
+    private fun notifySafely(notification: Notification) {
+        runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+            .onFailure { Log.w(TAG, "Notification update failed", it) }
+    }
+
+    /**
+     * Builds the ongoing M3-styled notification. It intentionally keeps the notification ID stable
+     * so updates coalesce and only the first post makes a sound (the channel is low-importance and
+     * silent anyway).
+     */
+    private fun buildNotification(
+        settings: AppSettings = AppSettings(),
+        statusOverride: String? = null,
+    ): Notification {
+        val c = runCatching { app.container }.getOrNull()
+
+        val serverState = c?.server?.state?.value
+        val port = (serverState as? ServerState.Running)?.port
+            ?.takeIf { it > 0 }
+            ?: boundPort.takeIf { it > 0 }
+            ?: settings.port
+
+        val url = if (c != null) {
+            runCatching {
+                c.networkResolver.resolveBaseUrl(
+                    host = settings.host,
+                    port = port,
+                    info = c.networkResolver.resolve(),
+                )
+            }.getOrElse { fallbackUrl(settings.host, port) }
+        } else {
+            fallbackUrl(settings.host, port)
+        }
+
+        val status = statusOverride ?: statusLabel(serverState, serverReady)
+        val loadedModelId = c?.lifecycle?.loadedModel?.value?.descriptor?.id
+        val modelText = loadedModelId?.takeIf { it.isNotBlank() } ?: "로드된 모델 없음"
+        val tokensPerSecond = c?.server?.logStore?.metrics?.value?.lastTokensPerSecond ?: 0.0
+        val wakeLock = if (c != null) describeWakeLock(c.wakeLockManager.status.value) else "꺼짐"
+
+        val bigText = buildString {
+            appendLine("상태: $status")
+            appendLine("주소: $url")
+            appendLine("모델: $modelText")
+            appendLine("속도: ${formatTokensPerSecond(tokensPerSecond)}")
+            appendLine("WakeLock: $wakeLock")
+            if (settings.enableShizukuTurbo) {
+                val boosted = c?.shizukuManager?.state?.value?.boostApplied == true
+                appendLine("Shizuku Turbo: ${if (boosted) "부스트 활성" else "대기 / 미연결"}")
+            }
+            if (settings.enableStrongWakeLock) {
+                appendLine("전원 모드: ${if (settings.enableWifiLowLatencyLock) "Wi-Fi 저지연" else "CPU만 유지"}")
+            }
+        }.trimEnd()
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setColor(NOTIFICATION_COLOR)
+            .setColorized(true)
+            .setContentTitle(getString(R.string.app_name) + " API 서버")
+            .setContentText("$status · $url")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setAutoCancel(false)
+            .setLocalOnly(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(contentPendingIntent)
+            .addAction(0, getString(R.string.notification_action_stop), stopPendingIntent)
+            .addAction(0, getString(R.string.notification_action_reclaim), reclaimPendingIntent)
+
+        return builder.build()
+    }
+
+    private fun statusLabel(serverState: ServerState?, serverReady: Boolean): String =
+        when (serverState) {
+            is ServerState.Running -> "실행 중"
+            is ServerState.Error -> "오류: ${serverState.message}"
+            is ServerState.Starting -> "시작 중…"
+            else -> if (serverReady) "실행 중" else "시작 중…"
+        }
+
+    private fun describeWakeLock(status: WakeLockStatus): String {
+        if (!status.cpuWakeLockHeld) return "꺼짐"
+        return buildString {
+            append("활성 (CPU")
+            if (status.wifiLockHeld) append(" + Wi-Fi 저지연")
+            if (status.multicastLockHeld) append(" + mDNS 멀티캐스트")
+            append(")")
+        }
+    }
+
+    private fun formatTokensPerSecond(tps: Double): String =
+        if (tps.isFinite() && tps > 0.0) {
+            String.format(Locale.US, "%.1f tok/s", tps)
+        } else {
+            "0.0 tok/s (대기 중)"
+        }
+
+    private fun fallbackUrl(host: String, port: Int): String {
+        val displayHost = when (host) {
+            "", WILDCARD_HOST, "::", "[::]" -> "127.0.0.1"
+            else -> host
+        }
+        return "http://$displayHost:$port"
+    }
+
+    private fun createNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.notification_channel_desc)
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, LlmServerForegroundService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildLaunchPendingIntent(): PendingIntent? {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return null
+        return PendingIntent.getActivity(
+            this,
+            REQUEST_CONTENT,
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Companion helpers
+    // ---------------------------------------------------------------------------------------------
+
+    companion object {
+        private const val TAG = "LlmServerFgService"
+
+        /** Start the server (and begin the foreground service). */
+        const val ACTION_START = "com.pocketllm.api.action.START"
+
+        /** Stop the server, release locks and remove the foreground notification. */
+        const val ACTION_STOP = "com.pocketllm.api.action.STOP"
+
+        /** Free KV cache / page cache memory without stopping the server. */
+        const val ACTION_RECLAIM_RAM = "com.pocketllm.api.action.RECLAIM_RAM"
+
+        /** Shared with the UI if it needs to reference the channel directly. */
+        const val CHANNEL_ID = "pocketllm_server"
+        const val NOTIFICATION_ID = 1001
+
+        private const val REQUEST_CONTENT = 1
+        private const val REQUEST_STOP = 2
+        private const val REQUEST_RECLAIM = 3
+
+        private const val WILDCARD_HOST = "0.0.0.0"
+        private const val MDNS_SERVICE_NAME = "PocketLLM"
+
+        /** Material 3 baseline primary; colorized so the ongoing card reads as an M3 surface. */
+        private val NOTIFICATION_COLOR: Int = Color.rgb(0x67, 0x50, 0xA4)
+
+        private const val MONITOR_INTERVAL_MS = 5_000L
+
+        /** Locks are acquired with a finite timeout; renew well before it expires. */
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 15L * 60_000L
+
+        private const val PORT_RESOLVE_TIMEOUT_MS = 5_000L
+        private const val RECLAIM_TIMEOUT_MS = 5_000L
+        private const val SHIZUKU_RELEASE_TIMEOUT_MS = 2_000L
+        private const val RECLAIM_STATUS_VISIBLE_MS = 3_500L
+
+        /**
+         * Starts the foreground server from a UI/Activity/Worker context. On API 26+ this uses
+         * `startForegroundService`, so the service must call `startForeground` promptly — which
+         * [LlmServerForegroundService] does before any heavy work.
+         */
+        @JvmStatic
+        fun startServer(context: Context) {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, LlmServerForegroundService::class.java)
+                .setAction(ACTION_START)
+            ContextCompat.startForegroundService(appContext, intent)
+        }
+
+        /**
+         * Stops the server. Sends [ACTION_STOP] through `startService` so the full ordered
+         * teardown runs; if the OS rejects starting a background service from the background,
+         * falls back to `stopService` (whose [onDestroy] performs idempotent cleanup). Installed
+         * notification actions use the same [ACTION_STOP] intent via a PendingIntent.
+         */
+        @JvmStatic
+        fun stopServer(context: Context) {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, LlmServerForegroundService::class.java)
+                .setAction(ACTION_STOP)
+            runCatching { appContext.startService(intent) }
+                .onFailure {
+                    runCatching {
+                        appContext.stopService(Intent(appContext, LlmServerForegroundService::class.java))
+                    }
+                }
+        }
+
+        /**
+         * Sends [ACTION_RECLAIM_RAM] to a running server. Useful for the UI's "RAM 정리" button;
+         * the notification action does the same via [PendingIntent].
+         */
+        @JvmStatic
+        fun reclaimRam(context: Context) {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, LlmServerForegroundService::class.java)
+                .setAction(ACTION_RECLAIM_RAM)
+            runCatching { appContext.startService(intent) }
+        }
+    }
+}

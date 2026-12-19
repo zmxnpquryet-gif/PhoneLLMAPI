@@ -1,0 +1,1713 @@
+// PocketLLM JNI bridge for llama.cpp 1.2.0-dev / ggml 1.3.0.
+//
+// This file is deliberately self-contained: it talks to the public llama.h / ggml-backend.h
+// C API only and never touches llama.cpp's internal headers. All prompt templating, model
+// discovery and HTTP/orchestration logic lives in Kotlin, so llama.cpp can stay at its
+// upstream master branch unmodified.
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include <jni.h>
+#include <android/log.h>
+#include <sched.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "ggml-backend.h"
+#include "ggml.h"
+#include "llama.h"
+
+// JNI symbol prefix. Keep this in sync with the Kotlin package of NativeLlamaBridge.
+#define JNI_FN(name) Java_com_pocketllm_api_jni_NativeLlamaBridge_##name
+
+namespace {
+
+constexpr const char* kLogTag = "PocketLLM/llama";
+
+// ---------------------------------------------------------------------------
+// Logging
+// ---------------------------------------------------------------------------
+
+void androidLogCallback(enum ggml_log_level level, const char* text, void* /*user_data*/) {
+    if (text == nullptr) {
+        return;
+    }
+    int priority;
+    switch (level) {
+        case GGML_LOG_LEVEL_NONE:
+            return;
+        case GGML_LOG_LEVEL_DEBUG:
+            priority = ANDROID_LOG_DEBUG;
+            break;
+        case GGML_LOG_LEVEL_INFO:
+            priority = ANDROID_LOG_INFO;
+            break;
+        case GGML_LOG_LEVEL_WARN:
+            priority = ANDROID_LOG_WARN;
+            break;
+        case GGML_LOG_LEVEL_ERROR:
+            priority = ANDROID_LOG_ERROR;
+            break;
+        case GGML_LOG_LEVEL_CONT:
+            priority = ANDROID_LOG_DEBUG;
+            break;
+        default:
+            priority = ANDROID_LOG_VERBOSE;
+            break;
+    }
+    size_t len = std::strlen(text);
+    while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r')) {
+        --len;
+    }
+    if (len == 0) {
+        return;
+    }
+    // Never pass llama.cpp text as a format string.
+    __android_log_print(priority, kLogTag, "%.*s", static_cast<int>(len), text);
+}
+
+void installLogCallback() {
+    static std::once_flag once;
+    std::call_once(once, []() { llama_log_set(&androidLogCallback, nullptr); });
+}
+
+// ---------------------------------------------------------------------------
+// Strings (UTF-16 <-> UTF-8), arrays, time
+// ---------------------------------------------------------------------------
+
+void appendUtf8CodePoint(std::string& out, uint32_t cp) {
+    if (cp <= 0x7Fu) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FFu) {
+        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else if (cp <= 0xFFFFu) {
+        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else {
+        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    }
+}
+
+// Converts a Java String (UTF-16) to standard UTF-8. Using GetStringChars instead of
+// GetStringUTFChars avoids modified-UTF-8 surprises for CJK / emoji prompts.
+std::string jstringToUtf8(JNIEnv* env, jstring value) {
+    if (value == nullptr) {
+        return {};
+    }
+    const jsize len = env->GetStringLength(value);
+    if (len <= 0) {
+        return {};
+    }
+    const jchar* chars = env->GetStringChars(value, nullptr);
+    if (chars == nullptr) {
+        return {};
+    }
+    std::string out;
+    out.reserve(static_cast<size_t>(len));
+    for (jsize i = 0; i < len; ++i) {
+        uint32_t cp = chars[i];
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1) < len) {
+            const uint32_t low = chars[i + 1];
+            if (low >= 0xDC00u && low <= 0xDFFFu) {
+                cp = 0x10000u + ((cp - 0xD800u) << 10) + (low - 0xDC00u);
+                ++i;
+            } else {
+                cp = 0xFFFDu;
+            }
+        } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
+            cp = 0xFFFDu;
+        }
+        appendUtf8CodePoint(out, cp);
+    }
+    env->ReleaseStringChars(value, chars);
+    return out;
+}
+
+jstring utf8ToJstring(JNIEnv* env, const std::string& value) {
+    std::u16string utf16;
+    utf16.reserve(value.size());
+    size_t i = 0;
+    const size_t n = value.size();
+    while (i < n) {
+        const unsigned char c = static_cast<unsigned char>(value[i]);
+        uint32_t cp = 0xFFFDu;
+        size_t len = 1;
+        if (c < 0x80u) {
+            cp = c;
+        } else if ((c & 0xE0u) == 0xC0u && (i + 1) < n) {
+            cp = (static_cast<uint32_t>(c & 0x1Fu) << 6) |
+                 static_cast<uint32_t>(value[i + 1] & 0x3Fu);
+            len = 2;
+            if (cp < 0x80u) {
+                cp = 0xFFFDu;
+            }
+        } else if ((c & 0xF0u) == 0xE0u && (i + 2) < n) {
+            cp = (static_cast<uint32_t>(c & 0x0Fu) << 12) |
+                 (static_cast<uint32_t>(value[i + 1] & 0x3Fu) << 6) |
+                 static_cast<uint32_t>(value[i + 2] & 0x3Fu);
+            len = 3;
+            if (cp < 0x800u) {
+                cp = 0xFFFDu;
+            }
+        } else if ((c & 0xF8u) == 0xF0u && (i + 3) < n) {
+            cp = (static_cast<uint32_t>(c & 0x07u) << 18) |
+                 (static_cast<uint32_t>(value[i + 1] & 0x3Fu) << 12) |
+                 (static_cast<uint32_t>(value[i + 2] & 0x3Fu) << 6) |
+                 static_cast<uint32_t>(value[i + 3] & 0x3Fu);
+            len = 4;
+            if (cp < 0x10000u || cp > 0x10FFFFu) {
+                cp = 0xFFFDu;
+            }
+        }
+        i += len;
+        if (cp >= 0x10000u) {
+            cp -= 0x10000u;
+            utf16.push_back(static_cast<char16_t>(0xD800u + (cp >> 10)));
+            utf16.push_back(static_cast<char16_t>(0xDC00u + (cp & 0x3FFu)));
+        } else {
+            utf16.push_back(static_cast<char16_t>(cp));
+        }
+    }
+    return env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
+                          static_cast<jsize>(utf16.size()));
+}
+
+jfloatArray emptyFloatArray(JNIEnv* env) {
+    // Never call into the JVM while an exception is pending; returning null lets the pending
+    // OutOfMemoryError / RuntimeException propagate to the Kotlin caller.
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
+    return env->NewFloatArray(0);
+}
+
+std::vector<std::string> jstringArrayToUtf8(JNIEnv* env, jobjectArray array) {
+    std::vector<std::string> out;
+    if (array == nullptr) {
+        return out;
+    }
+    const jsize n = env->GetArrayLength(array);
+    if (n < 0 || env->ExceptionCheck()) {
+        return out;
+    }
+    out.reserve(static_cast<size_t>(n));
+    for (jsize i = 0; i < n; ++i) {
+        jstring element = static_cast<jstring>(env->GetObjectArrayElement(array, i));
+        out.push_back(jstringToUtf8(env, element));
+        if (element != nullptr) {
+            env->DeleteLocalRef(element);
+        }
+        if (env->ExceptionCheck()) {
+            break;
+        }
+    }
+    return out;
+}
+
+bool readByteArray(JNIEnv* env, jbyteArray array, std::string& out) {
+    out.clear();
+    if (array == nullptr) {
+        return true;
+    }
+    const jsize n = env->GetArrayLength(array);
+    if (n < 0 || env->ExceptionCheck()) {
+        return false;
+    }
+    out.resize(static_cast<size_t>(n));
+    if (n > 0) {
+        env->GetByteArrayRegion(array, 0, n, reinterpret_cast<jbyte*>(out.data()));
+        if (env->ExceptionCheck()) {
+            out.clear();
+            return false;
+        }
+    }
+    return true;
+}
+
+int64_t nowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+struct LlamaSession {
+    llama_model* model = nullptr;
+    llama_context* ctx = nullptr;
+    llama_batch_ext* batch = nullptr;
+    const llama_vocab* vocab = nullptr;
+
+    // Every token that is currently materialized in the KV cache (prompt + generated),
+    // used for longest-common-prefix reuse on the next request.
+    std::vector<llama_token> cached_tokens;
+
+    // Set by nativeCancel from any thread; polled by the decode loop and by the ggml
+    // abort callback during long prompt evaluation.
+    std::atomic<bool> cancel_flag{false};
+
+    // Desired runtime tuning parameters. They are written by nativeUpdateThreads() (possibly
+    // from the UI / a thermal manager thread while a generation is in flight) and read by the
+    // generation thread, which is the only thread that calls llama_set_n_threads() /
+    // sched_setaffinity(). Keeping them atomic avoids any data race with llama_context.
+    std::atomic<uint64_t> big_core_mask{0};
+    std::atomic<int32_t> decode_threads{1};
+    std::atomic<int32_t> prefill_threads{1};
+
+    bool embeddings_enabled = false;
+    enum ggml_type kv_type = GGML_TYPE_F16;
+    enum llama_flash_attn_type flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+    int32_t n_ctx = 0;
+    uint32_t n_batch = 0;
+    uint32_t n_ubatch = 0;
+};
+
+bool abortCallback(void* data) {
+    auto* session = static_cast<LlamaSession*>(data);
+    return session != nullptr && session->cancel_flag.load(std::memory_order_acquire);
+}
+
+LlamaSession* asSession(jlong handle) {
+    if (handle == 0) {
+        return nullptr;
+    }
+    return reinterpret_cast<LlamaSession*>(static_cast<uintptr_t>(handle));
+}
+
+void destroySession(LlamaSession* session) {
+    if (session == nullptr) {
+        return;
+    }
+    if (session->batch != nullptr) {
+        llama_batch_ext_free(session->batch);
+        session->batch = nullptr;
+    }
+    if (session->ctx != nullptr) {
+        llama_free(session->ctx);
+        session->ctx = nullptr;
+    }
+    if (session->model != nullptr) {
+        llama_model_free(session->model);
+        session->model = nullptr;
+    }
+    delete session;
+}
+
+// ---------------------------------------------------------------------------
+// CPU affinity pinning
+// ---------------------------------------------------------------------------
+
+// Temporarily restricts the calling thread to the cores selected in `mask` and restores the
+// previous affinity on destruction. Silently does nothing when pinning is disabled or refused by
+// the kernel (some Android kernels / cpusets reject sched_setaffinity).
+class ScopedCpuAffinity {
+public:
+    explicit ScopedCpuAffinity(uint64_t mask) {
+        repin(mask);
+    }
+
+    // Applies a new mask (if it changed) on the calling thread. The original affinity captured
+    // on first use is restored by the destructor.
+    void repin(uint64_t mask) {
+        if (mask == current_mask_) {
+            return;
+        }
+        if (!original_captured_) {
+            CPU_ZERO(&original_);
+            if (sched_getaffinity(0, sizeof(original_), &original_) != 0) {
+                return;
+            }
+            original_captured_ = true;
+        } else if (active_) {
+            sched_setaffinity(0, sizeof(original_), &original_);
+            active_ = false;
+        }
+        current_mask_ = mask;
+        if (mask == 0) {
+            return;
+        }
+        cpu_set_t target;
+        CPU_ZERO(&target);
+        bool any = false;
+        const int max_cpu = CPU_SETSIZE < 64 ? CPU_SETSIZE : 64;
+        for (int cpu = 0; cpu < max_cpu; ++cpu) {
+            if ((mask & (static_cast<uint64_t>(1) << cpu)) != 0 &&
+                CPU_ISSET(cpu, &original_)) {
+                CPU_SET(cpu, &target);
+                any = true;
+            }
+        }
+        if (!any) {
+            return;
+        }
+        if (sched_setaffinity(0, sizeof(target), &target) == 0) {
+            active_ = true;
+        }
+    }
+
+    ~ScopedCpuAffinity() {
+        if (active_) {
+            sched_setaffinity(0, sizeof(original_), &original_);
+        }
+    }
+
+    ScopedCpuAffinity(const ScopedCpuAffinity&) = delete;
+    ScopedCpuAffinity& operator=(const ScopedCpuAffinity&) = delete;
+
+private:
+    cpu_set_t original_{};
+    uint64_t current_mask_ = 0;
+    bool original_captured_ = false;
+    bool active_ = false;
+};
+
+// ---------------------------------------------------------------------------
+// Tokenization / prompt helpers
+// ---------------------------------------------------------------------------
+
+bool tokenizeUtf8(const llama_vocab* vocab,
+                  const std::string& text,
+                  bool add_special,
+                  bool parse_special,
+                  std::vector<llama_token>& out) {
+    out.clear();
+    if (vocab == nullptr) {
+        return false;
+    }
+    const int64_t text_len64 = static_cast<int64_t>(text.size());
+    if (text_len64 > static_cast<int64_t>(std::numeric_limits<int32_t>::max())) {
+        return false;
+    }
+    const int32_t text_len = static_cast<int32_t>(text_len64);
+
+    size_t capacity = text.size() + 16;
+    if (capacity < 16) {
+        capacity = 16;
+    }
+    if (capacity > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        capacity = static_cast<size_t>(std::numeric_limits<int32_t>::max());
+    }
+    out.resize(capacity);
+
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const int32_t n = llama_tokenize(vocab,
+                                         text.data(),
+                                         text_len,
+                                         out.data(),
+                                         static_cast<int32_t>(out.size()),
+                                         add_special,
+                                         parse_special);
+        if (n == std::numeric_limits<int32_t>::min()) {
+            // INT32_MIN: the tokenizer result exceeds the representable token count.
+            return false;
+        }
+        if (n < 0) {
+            const int64_t needed = -static_cast<int64_t>(n);
+            if (needed <= 0 ||
+                needed > static_cast<int64_t>(std::numeric_limits<int32_t>::max())) {
+                return false;
+            }
+            out.resize(static_cast<size_t>(needed));
+            continue;
+        }
+        out.resize(static_cast<size_t>(n));
+        return true;
+    }
+    return false;
+}
+
+// Trims the oldest tokens so that the prompt plus `generation_reserve` fits in n_ctx. When the
+// prompt starts with the model's BOS token, BOS is kept and the tokens right after it are dropped.
+void trimPromptTokens(const llama_vocab* vocab,
+                      std::vector<llama_token>& tokens,
+                      int32_t n_ctx,
+                      int32_t generation_reserve) {
+    if (n_ctx <= 0 || tokens.empty()) {
+        return;
+    }
+    int32_t reserve = std::max(0, generation_reserve);
+    if (reserve >= n_ctx) {
+        reserve = n_ctx - 1;
+    }
+    if (reserve < 0) {
+        reserve = 0;
+    }
+    int32_t max_prompt = n_ctx - reserve;
+    if (max_prompt < 1) {
+        max_prompt = 1;
+    }
+    if (tokens.size() <= static_cast<size_t>(max_prompt)) {
+        return;
+    }
+    const size_t excess = tokens.size() - static_cast<size_t>(max_prompt);
+    const llama_token bos = vocab != nullptr ? llama_vocab_bos(vocab) : LLAMA_TOKEN_NULL;
+    const bool keep_bos = bos != LLAMA_TOKEN_NULL && tokens.front() == bos;
+    if (keep_bos && max_prompt >= 1) {
+        tokens.erase(tokens.begin() + 1,
+                     tokens.begin() + 1 + static_cast<std::ptrdiff_t>(excess));
+    } else {
+        tokens.erase(tokens.begin(),
+                     tokens.begin() + static_cast<std::ptrdiff_t>(excess));
+    }
+}
+
+void appendFallbackBos(const llama_vocab* vocab, std::vector<llama_token>& tokens) {
+    if (!tokens.empty()) {
+        return;
+    }
+    llama_token token = llama_vocab_bos(vocab);
+    if (token == LLAMA_TOKEN_NULL) {
+        token = llama_vocab_eos(vocab);
+    }
+    if (token == LLAMA_TOKEN_NULL) {
+        token = 0;
+    }
+    tokens.push_back(token);
+}
+
+// Returns the length of the longest prefix of `buf` that ends on a complete UTF-8 code point.
+// Any trailing incomplete multi-byte sequence is held back until the next token arrives.
+size_t utf8CompletePrefixLength(const std::string& buf) {
+    const size_t n = buf.size();
+    size_t pos = 0;
+    while (pos < n) {
+        const unsigned char c = static_cast<unsigned char>(buf[pos]);
+        size_t need;
+        if (c < 0x80u) {
+            need = 1;
+        } else if ((c & 0xE0u) == 0xC0u) {
+            need = 2;
+        } else if ((c & 0xF0u) == 0xE0u) {
+            need = 3;
+        } else if ((c & 0xF8u) == 0xF0u) {
+            need = 4;
+        } else {
+            // Invalid lead byte; pass it through as a single byte.
+            ++pos;
+            continue;
+        }
+        if (pos + need > n) {
+            break; // incomplete sequence at the end: keep it buffered
+        }
+        bool valid = true;
+        for (size_t k = 1; k < need; ++k) {
+            if ((static_cast<unsigned char>(buf[pos + k]) & 0xC0u) != 0x80u) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) {
+            ++pos;
+            continue;
+        }
+        pos += need;
+    }
+    return pos;
+}
+
+bool tokenToPiece(const llama_vocab* vocab, llama_token token, std::string& out) {
+    out.clear();
+    char stack_buf[256];
+    const int32_t n = llama_token_to_piece(vocab, token, stack_buf,
+                                           static_cast<int32_t>(sizeof(stack_buf)), 0, false);
+    if (n >= 0) {
+        if (n > static_cast<int32_t>(sizeof(stack_buf))) {
+            return false;
+        }
+        out.assign(stack_buf, static_cast<size_t>(n));
+        return true;
+    }
+    if (n == std::numeric_limits<int32_t>::min()) {
+        return false;
+    }
+    const size_t needed = static_cast<size_t>(-static_cast<int64_t>(n));
+    if (needed == 0 || needed > (static_cast<size_t>(1) << 20)) {
+        return false;
+    }
+    out.resize(needed);
+    const int32_t written = llama_token_to_piece(vocab, token, out.data(),
+                                                 static_cast<int32_t>(needed), 0, false);
+    if (written < 0 || static_cast<size_t>(written) > needed) {
+        out.clear();
+        return false;
+    }
+    out.resize(static_cast<size_t>(written));
+    return true;
+}
+
+// A complete JSON document grammar (GBNF). Mirrors llama.cpp's grammars/json.gbnf.
+constexpr const char* kJsonGbnf = R"GBNF(root   ::= object
+value  ::= object | array | string | number | ("true" | "false" | "null") ws
+
+object ::=
+  "{" ws (
+            string ":" ws value
+    ("," ws string ":" ws value)*
+  )? "}" ws
+
+array  ::=
+  "[" ws (
+            value
+    ("," ws value)*
+  )? "]" ws
+
+string ::=
+  "\"" (
+    [^"\\\x7F\x00-\x1F] |
+    "\\" (["\\bfnrt] | "u" [0-9a-fA-F]{4}) # escapes
+  )* "\"" ws
+
+number ::= ("-"? ([0-9] | [1-9] [0-9]{0,15})) ("." [0-9]+)? ([eE] [-+]? [0-9] [1-9]{0,15})? ws
+
+# Optional space: by convention, applied in this grammar after literal chars when allowed
+ws ::= | " " | "\n" [ \t]{0,20}
+)GBNF";
+
+ggml_type kvTypeFromCode(jint code) {
+    switch (code) {
+        case 1:
+            return GGML_TYPE_Q8_0;
+        case 2:
+            return GGML_TYPE_Q4_0;
+        case 0:
+        default:
+            return GGML_TYPE_F16;
+    }
+}
+
+std::string buildBackendInfo() {
+    const size_t count = ggml_backend_dev_count();
+    if (count == 0) {
+        return "No GGML backend devices loaded";
+    }
+    std::string out;
+    for (size_t i = 0; i < count; ++i) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        if (dev == nullptr) {
+            continue;
+        }
+        const char* name = ggml_backend_dev_name(dev);
+        const char* desc = ggml_backend_dev_description(dev);
+        const std::string dev_name = (name != nullptr && name[0] != '\0') ? name : "backend";
+
+        std::string features;
+        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+        if (reg != nullptr) {
+            auto get_features = reinterpret_cast<ggml_backend_get_features_t>(
+                ggml_backend_reg_get_proc_address(reg, "ggml_backend_get_features"));
+            if (get_features != nullptr) {
+                ggml_backend_feature* feats = get_features(reg);
+                if (feats != nullptr) {
+                    for (size_t k = 0; feats[k].name != nullptr; ++k) {
+                        if (!features.empty()) {
+                            features += ", ";
+                        }
+                        features += feats[k].name;
+                        if (feats[k].value != nullptr &&
+                            std::strcmp(feats[k].value, "1") != 0) {
+                            features += "=";
+                            features += feats[k].value;
+                        }
+                    }
+                }
+            }
+        }
+
+        std::string detail = features;
+        if (desc != nullptr && desc[0] != '\0' && std::strcmp(desc, dev_name.c_str()) != 0) {
+            if (!detail.empty()) {
+                detail += " | ";
+            }
+            detail += desc;
+        }
+
+        if (!out.empty()) {
+            out += " | ";
+        }
+        out += dev_name;
+        if (!detail.empty()) {
+            out += " (";
+            out += detail;
+            out += ")";
+        }
+    }
+    out += " [GGML_BACKEND_DL]";
+    return out;
+}
+
+std::array<std::string, 9> collectModelMetadata(LlamaSession* session) {
+    std::array<std::string, 9> fields{};
+    if (session == nullptr || session->model == nullptr) {
+        return fields;
+    }
+    const llama_model* model = session->model;
+    const llama_vocab* vocab = session->vocab != nullptr ? session->vocab
+                                                         : llama_model_get_vocab(model);
+
+    fields[0] = std::to_string(vocab != nullptr ? llama_vocab_n_tokens(vocab) : 0);
+    fields[1] = std::to_string(llama_model_n_ctx_train(model));
+    fields[2] = std::to_string(llama_model_n_embd(model));
+    fields[3] = std::to_string(llama_model_n_layer(model));
+    fields[4] = std::to_string(static_cast<unsigned long long>(llama_model_n_params(model)));
+    fields[5] = std::to_string(static_cast<unsigned long long>(llama_model_size(model)));
+
+    char arch_buf[256] = {};
+    char desc_buf[1024] = {};
+
+    const char* tmpl = llama_model_chat_template(model, nullptr);
+    fields[6] = tmpl != nullptr ? tmpl : "";
+
+    if (llama_model_meta_val_str(model, "general.architecture", arch_buf, sizeof(arch_buf)) >= 0) {
+        arch_buf[sizeof(arch_buf) - 1] = '\0';
+        fields[7] = arch_buf;
+    }
+    if (llama_model_desc(model, desc_buf, sizeof(desc_buf)) > 0) {
+        desc_buf[sizeof(desc_buf) - 1] = '\0';
+        fields[8] = desc_buf;
+    }
+    return fields;
+}
+
+} // namespace
+
+// ===========================================================================
+// JNI entry points
+// ===========================================================================
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL JNI_FN(nativeInitBackend)(JNIEnv* env, jobject /*thiz*/,
+                                                     jstring nativeLibDir) {
+    installLogCallback();
+
+    static std::mutex init_mutex;
+    static std::once_flag backend_once;
+
+    const std::string lib_dir = jstringToUtf8(env, nativeLibDir);
+
+    {
+        std::lock_guard<std::mutex> lock(init_mutex);
+        // Load the dynamically-built ggml backend modules exactly once. The CPU backend is a
+        // set of libggml-cpu-<variant>.so files; ggml_backend_load_all_from_path scores every
+        // variant in nativeLibDir and registers the best one for the current CPU.
+        if (ggml_backend_dev_count() == 0) {
+            if (!lib_dir.empty()) {
+                ggml_backend_load_all_from_path(lib_dir.c_str());
+            } else {
+                ggml_backend_load_all();
+            }
+        }
+        std::call_once(backend_once, []() { llama_backend_init(); });
+    }
+
+    const size_t devices = ggml_backend_dev_count();
+    if (devices == 0) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeInitBackend: no ggml backend devices loaded (nativeLibDir=%s)",
+                            lib_dir.empty() ? "<empty>" : lib_dir.c_str());
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "nativeInitBackend: %zu backend device(s) from %s",
+                            devices, lib_dir.empty() ? "<default>" : lib_dir.c_str());
+    }
+    return JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL JNI_FN(nativeGetBackendInfo)(JNIEnv* env, jobject /*thiz*/) {
+    return utf8ToJstring(env, buildBackendInfo());
+}
+
+JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
+    JNIEnv* env, jobject /*thiz*/, jstring path, jint n_ctx, jint n_batch, jint n_ubatch,
+    jint decode_threads, jint prefill_threads, jint kv_cache_type, jboolean flash_attn,
+    jboolean use_mmap, jlong big_core_mask, jboolean embeddings_enabled) {
+    if (path == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "nativeLoadModel: null path");
+        return 0;
+    }
+    const std::string model_path = jstringToUtf8(env, path);
+    if (model_path.empty()) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "nativeLoadModel: empty path");
+        return 0;
+    }
+
+    installLogCallback();
+
+    llama_model_params model_params = llama_model_default_params();
+    model_params.load_mode = use_mmap ? LLAMA_LOAD_MODE_AUTO : LLAMA_LOAD_MODE_NONE;
+    model_params.n_gpu_layers = 0;
+    model_params.use_extra_bufts = true; // enables runtime weight repacking when available
+
+    const int64_t load_start = nowNs();
+    llama_model* model = llama_model_load_from_file(model_path.c_str(), model_params);
+    if (model == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeLoadModel: failed to load model %s", model_path.c_str());
+        return 0;
+    }
+
+    auto* session = new LlamaSession();
+    session->model = model;
+    session->vocab = llama_model_get_vocab(model);
+    session->big_core_mask.store(static_cast<uint64_t>(big_core_mask),
+                                 std::memory_order_release);
+    session->embeddings_enabled = embeddings_enabled == JNI_TRUE;
+    session->cancel_flag.store(false, std::memory_order_release);
+
+    const ggml_type requested_kv = kvTypeFromCode(kv_cache_type);
+    const bool wants_flash = flash_attn == JNI_TRUE;
+
+    // Try configurations in order of preference. Flash attention combined with a quantized V
+    // cache is rejected by some ggml backends, so fall back gracefully:
+    //   ENABLED+KV -> AUTO+KV -> AUTO+F16 -> DISABLED+F16.
+    std::array<enum llama_flash_attn_type, 4> fa_stages{};
+    std::array<ggml_type, 4> kv_stages{};
+    int stage_count = 0;
+    if (wants_flash) {
+        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        kv_stages[stage_count++] = requested_kv;
+        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_AUTO;
+        kv_stages[stage_count++] = requested_kv;
+        if (requested_kv != GGML_TYPE_F16) {
+            fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_AUTO;
+            kv_stages[stage_count++] = GGML_TYPE_F16;
+        }
+        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        kv_stages[stage_count++] = GGML_TYPE_F16;
+    } else {
+        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        kv_stages[stage_count++] = requested_kv;
+        if (requested_kv != GGML_TYPE_F16) {
+            fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+            kv_stages[stage_count++] = GGML_TYPE_F16;
+        }
+    }
+
+    int32_t req_ctx = n_ctx > 0 ? n_ctx : 0;
+    int32_t req_batch = n_batch > 0 ? n_batch : 512;
+    int32_t req_ubatch = n_ubatch > 0 ? n_ubatch : std::min<int32_t>(req_batch, 256);
+    if (req_ubatch > req_batch) {
+        req_ubatch = req_batch;
+    }
+    if (req_ctx > 0) {
+        if (req_batch > req_ctx) {
+            req_batch = req_ctx;
+        }
+        if (req_ubatch > req_ctx) {
+            req_ubatch = req_ctx;
+        }
+    }
+    if (req_batch < 1) {
+        req_batch = 1;
+    }
+    if (req_ubatch < 1) {
+        req_ubatch = 1;
+    }
+    const int32_t req_decode_threads = decode_threads > 0 ? decode_threads : 4;
+    const int32_t req_prefill_threads = prefill_threads > 0 ? prefill_threads : 6;
+    session->decode_threads.store(req_decode_threads, std::memory_order_release);
+    session->prefill_threads.store(req_prefill_threads, std::memory_order_release);
+
+    llama_context* ctx = nullptr;
+    enum llama_flash_attn_type used_fa = fa_stages[0];
+    ggml_type used_kv = kv_stages[0];
+    for (int stage = 0; stage < stage_count; ++stage) {
+        llama_context_params ctx_params = llama_context_default_params();
+        ctx_params.n_ctx = static_cast<uint32_t>(req_ctx);
+        ctx_params.n_batch = static_cast<uint32_t>(req_batch);
+        ctx_params.n_ubatch = static_cast<uint32_t>(req_ubatch);
+        ctx_params.n_threads = req_decode_threads;
+        ctx_params.n_threads_batch = req_prefill_threads;
+        ctx_params.embeddings = session->embeddings_enabled;
+        ctx_params.no_perf = true;
+        ctx_params.flash_attn_type = fa_stages[stage];
+        ctx_params.type_k = kv_stages[stage];
+        ctx_params.type_v = kv_stages[stage];
+        ctx_params.abort_callback = &abortCallback;
+        ctx_params.abort_callback_data = session;
+
+        ctx = llama_init_from_model(model, ctx_params);
+        if (ctx != nullptr) {
+            used_fa = fa_stages[stage];
+            used_kv = kv_stages[stage];
+            break;
+        }
+        __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                            "nativeLoadModel: context init failed (flash_attn=%d, kv_type=%d), "
+                            "trying next fallback",
+                            static_cast<int>(fa_stages[stage]), static_cast<int>(kv_stages[stage]));
+    }
+
+    if (ctx == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeLoadModel: unable to create llama context for %s",
+                            model_path.c_str());
+        destroySession(session);
+        return 0;
+    }
+
+    session->ctx = ctx;
+    session->flash_attn_type = used_fa;
+    session->kv_type = used_kv;
+    session->n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+    session->n_batch = llama_n_batch(ctx);
+    session->n_ubatch = llama_n_ubatch(ctx);
+
+    // Read back the actually active context configuration early so every later path
+    // (thread updates, KV cache, generation) sees identical values.
+    session->batch = llama_batch_ext_init(ctx);
+    if (session->batch == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeLoadModel: llama_batch_ext_init failed");
+        destroySession(session);
+        return 0;
+    }
+
+    const int64_t load_end = nowNs();
+    __android_log_print(
+        ANDROID_LOG_INFO, kLogTag,
+        "nativeLoadModel: loaded %s in %.1f ms (n_ctx=%d, n_batch=%u, n_ubatch=%u, "
+        "n_threads=%d/%d, kv_type=%d, flash_attn=%d, mmap=%d)",
+        model_path.c_str(), static_cast<double>(load_end - load_start) / 1.0e6,
+        session->n_ctx, session->n_batch, session->n_ubatch, req_decode_threads,
+        req_prefill_threads, static_cast<int>(used_kv), static_cast<int>(used_fa),
+        use_mmap == JNI_TRUE ? 1 : 0);
+
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(session));
+}
+
+JNIEXPORT void JNICALL JNI_FN(nativeUnloadModel)(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                 jlong handle) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr) {
+        return;
+    }
+    // Make sure a concurrent decode aborts before we free its context/model.
+    session->cancel_flag.store(true, std::memory_order_release);
+    destroySession(session);
+}
+
+JNIEXPORT jobjectArray JNICALL JNI_FN(nativeGetModelMetadata)(JNIEnv* env, jobject /*thiz*/,
+                                                              jlong handle) {
+    const std::array<std::string, 9> fields = collectModelMetadata(asSession(handle));
+    jclass string_class = env->FindClass("java/lang/String");
+    if (string_class == nullptr) {
+        return nullptr;
+    }
+    jobjectArray result =
+        env->NewObjectArray(static_cast<jsize>(fields.size()), string_class, nullptr);
+    env->DeleteLocalRef(string_class);
+    if (result == nullptr) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < fields.size(); ++i) {
+        jstring value = utf8ToJstring(env, fields[i]);
+        if (value == nullptr) {
+            return nullptr; // OutOfMemoryError is pending
+        }
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
+        env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+    }
+    return result;
+}
+
+JNIEXPORT void JNICALL JNI_FN(nativeUpdateThreads)(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                   jlong handle, jint decode_threads,
+                                                   jint prefill_threads, jlong big_core_mask) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->ctx == nullptr) {
+        return;
+    }
+    // Do not call llama_set_n_threads() here: this function can be invoked from another thread
+    // (e.g. thermal scaling) while a generation is decoding. Store the desired values
+    // atomically; the generation thread applies them at the next batch boundary.
+    const int32_t decode = decode_threads > 0 ? decode_threads : 1;
+    const int32_t prefill = prefill_threads > 0 ? prefill_threads : decode;
+    session->decode_threads.store(decode, std::memory_order_release);
+    session->prefill_threads.store(prefill, std::memory_order_release);
+    session->big_core_mask.store(static_cast<uint64_t>(big_core_mask),
+                                 std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "nativeUpdateThreads: decode=%d, prefill=%d, big_core_mask=0x%llx",
+                        decode, prefill,
+                        static_cast<unsigned long long>(
+                            static_cast<uint64_t>(big_core_mask)));
+}
+
+JNIEXPORT void JNICALL JNI_FN(nativeClearKvCache)(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                  jlong handle) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->ctx == nullptr) {
+        return;
+    }
+    llama_synchronize(session->ctx);
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+    session->cancel_flag.store(false, std::memory_order_release);
+}
+
+JNIEXPORT jint JNICALL JNI_FN(nativeGetKvCacheTokenCount)(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                          jlong handle) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr) {
+        return 0;
+    }
+    const size_t count = session->cached_tokens.size();
+    return static_cast<jint>(
+        std::min<size_t>(count, static_cast<size_t>(std::numeric_limits<jint>::max())));
+}
+
+JNIEXPORT jstring JNICALL JNI_FN(nativeApplyChatTemplate)(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jobjectArray roles, jobjectArray contents,
+    jboolean add_assistant) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->model == nullptr) {
+        return nullptr;
+    }
+    // Only the templates compiled into llama.cpp's templating code are supported here; any
+    // modern Jinja template returns -1 below and Kotlin's PromptTemplateEngine takes over.
+    const char* tmpl = llama_model_chat_template(session->model, nullptr);
+    if (tmpl == nullptr || tmpl[0] == '\0') {
+        return nullptr;
+    }
+
+    std::vector<std::string> role_strings = jstringArrayToUtf8(env, roles);
+    std::vector<std::string> content_strings = jstringArrayToUtf8(env, contents);
+    if (role_strings.size() != content_strings.size()) {
+        return nullptr;
+    }
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
+
+    const size_t n_msg = role_strings.size();
+    std::vector<llama_chat_message> messages(n_msg);
+    for (size_t i = 0; i < n_msg; ++i) {
+        messages[i].role = role_strings[i].c_str();
+        messages[i].content = content_strings[i].c_str();
+    }
+
+    const int32_t required = llama_chat_apply_template(
+        tmpl, messages.data(), n_msg, add_assistant == JNI_TRUE, nullptr, 0);
+    if (required < 0) {
+        return nullptr;
+    }
+    std::string rendered(static_cast<size_t>(required) + 1, '\0');
+    int32_t written = llama_chat_apply_template(
+        tmpl, messages.data(), n_msg, add_assistant == JNI_TRUE,
+        rendered.data(), static_cast<int32_t>(rendered.size()));
+    if (written < 0) {
+        return nullptr;
+    }
+    if (written > required) {
+        rendered.resize(static_cast<size_t>(written) + 1, '\0');
+        written = llama_chat_apply_template(
+            tmpl, messages.data(), n_msg, add_assistant == JNI_TRUE,
+            rendered.data(), static_cast<int32_t>(rendered.size()));
+        if (written < 0) {
+            return nullptr;
+        }
+    }
+    rendered.resize(static_cast<size_t>(written));
+    return utf8ToJstring(env, rendered);
+}
+
+JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jbyteArray prompt_utf8, jint max_tokens,
+    jfloat temperature, jfloat top_p, jint top_k, jfloat min_p, jfloat repeat_penalty,
+    jint repeat_last_n, jfloat presence_penalty, jfloat frequency_penalty, jint seed,
+    jboolean json_mode, jobject callback) {
+    auto makeStats = [env](int64_t prompt_tokens, int64_t completion_tokens,
+                           int64_t kv_reused, int64_t prompt_ns, int64_t eval_ns, bool eog,
+                           bool cancelled) -> jlongArray {
+        // A Kotlin callback may have thrown; do not issue further JNI calls while that
+        // exception is pending - returning null lets the JVM rethrow it to the caller.
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+        jlongArray result = env->NewLongArray(7);
+        if (result == nullptr) {
+            return nullptr;
+        }
+        const jlong values[7] = {
+            static_cast<jlong>(prompt_tokens),     static_cast<jlong>(completion_tokens),
+            static_cast<jlong>(kv_reused),          static_cast<jlong>(prompt_ns),
+            static_cast<jlong>(eval_ns),            static_cast<jlong>(eog ? 1 : 0),
+            static_cast<jlong>(cancelled ? 1 : 0),
+        };
+        env->SetLongArrayRegion(result, 0, 7, values);
+        return result;
+    };
+
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
+        session->vocab == nullptr || session->batch == nullptr) {
+        return makeStats(0, 0, 0, 0, 0, false, true);
+    }
+
+    // A fresh request clears any cancellation requested for the previous one.
+    session->cancel_flag.store(false, std::memory_order_release);
+
+    const llama_vocab* vocab = session->vocab;
+    llama_context* ctx = session->ctx;
+    llama_batch_ext* batch = session->batch;
+
+    // Desired thread counts are read from atomics so nativeUpdateThreads() may be called from
+    // another thread at any time. llama_set_n_threads() is only ever invoked here, on the
+    // generation thread, at batch boundaries (never concurrently with llama_process()).
+    int32_t applied_decode_threads = -1;
+    int32_t applied_prefill_threads = -1;
+    auto syncThreads = [&]() {
+        int32_t decode = session->decode_threads.load(std::memory_order_acquire);
+        if (decode < 1) {
+            decode = 1;
+        }
+        int32_t prefill = session->prefill_threads.load(std::memory_order_acquire);
+        if (prefill < 1) {
+            prefill = decode;
+        }
+        if (decode != applied_decode_threads || prefill != applied_prefill_threads) {
+            llama_set_n_threads(ctx, decode, prefill);
+            applied_decode_threads = decode;
+            applied_prefill_threads = prefill;
+        }
+    };
+
+    // Pin the current thread to the selected (big) cores for the duration of the request.
+    // Re-applied at batch boundaries if nativeUpdateThreads() changes the mask mid-generation.
+    ScopedCpuAffinity affinity(session->big_core_mask.load(std::memory_order_acquire));
+
+    // Locate NativeTokenCallback.onToken(byte[]): Boolean.
+    jmethodID on_token = nullptr;
+    if (callback != nullptr) {
+        jclass callback_class = env->GetObjectClass(callback);
+        if (callback_class != nullptr) {
+            on_token = env->GetMethodID(callback_class, "onToken", "([B)Z");
+            if (on_token == nullptr && env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            if (on_token == nullptr) {
+                // Fall back to the interface declaration (works even if the runtime class is a
+                // synthetic lambda whose method is inherited from the fun interface).
+                jclass iface =
+                    env->FindClass("com/pocketllm/api/engine/NativeTokenCallback");
+                if (iface != nullptr) {
+                    on_token = env->GetMethodID(iface, "onToken", "([B)Z");
+                    env->DeleteLocalRef(iface);
+                }
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+            }
+            env->DeleteLocalRef(callback_class);
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+    if (on_token == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeGenerateStream: callback has no onToken([B)Z method");
+        return makeStats(0, 0, 0, 0, 0, false, true);
+    }
+
+    std::string prompt;
+    if (!readByteArray(env, prompt_utf8, prompt)) {
+        return makeStats(0, 0, 0, 0, 0, false, true);
+    }
+
+    // ---------------- tokenize + context trimming ----------------
+    std::vector<llama_token> prompt_tokens;
+    if (!tokenizeUtf8(vocab, prompt, true, true, prompt_tokens)) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeGenerateStream: tokenization failed");
+        return makeStats(0, 0, 0, 0, 0, false, true);
+    }
+    appendFallbackBos(vocab, prompt_tokens);
+
+    const int32_t n_ctx =
+        session->n_ctx > 0 ? session->n_ctx : static_cast<int32_t>(llama_n_ctx(ctx));
+    int32_t n_batch =
+        session->n_batch > 0 ? static_cast<int32_t>(session->n_batch)
+                             : static_cast<int32_t>(llama_n_batch(ctx));
+    if (n_batch < 1) {
+        n_batch = 1;
+    }
+    if (n_ctx < 1) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                            "nativeGenerateStream: invalid context size %d", n_ctx);
+        return makeStats(static_cast<int64_t>(prompt_tokens.size()), 0, 0, 0, 0, false, true);
+    }
+
+    int32_t generation_reserve = 0;
+    if (max_tokens > 0) {
+        const int32_t quarter = std::max<int32_t>(1, n_ctx / 4);
+        generation_reserve = std::min<int32_t>(max_tokens, quarter);
+    }
+    trimPromptTokens(vocab, prompt_tokens, n_ctx, generation_reserve);
+    const int64_t prompt_token_count = static_cast<int64_t>(prompt_tokens.size());
+
+    // ---------------- KV-cache prefix reuse ----------------
+    std::vector<llama_token>& cached = session->cached_tokens;
+    llama_memory_t mem = llama_get_memory(ctx);
+
+    size_t common = 0;
+    {
+        const size_t max_common = std::min(cached.size(), prompt_tokens.size());
+        while (common < max_common && cached[common] == prompt_tokens[common]) {
+            ++common;
+        }
+        // Always evaluate at least one token so the logits reflect the current prompt and any
+        // sampler/template changes.
+        if (common == prompt_tokens.size() && common > 0) {
+            --common;
+        }
+        if (common > 0 && mem != nullptr) {
+            if (!llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(common), -1)) {
+                // Partial removal is not supported (e.g. recurrent models): start clean.
+                llama_memory_clear(mem, true);
+                cached.clear();
+                common = 0;
+            } else {
+                cached.resize(common);
+            }
+        } else {
+            if (mem != nullptr) {
+                llama_memory_clear(mem, true);
+            }
+            cached.clear();
+            common = 0;
+        }
+    }
+    const int64_t kv_reused = static_cast<int64_t>(common);
+
+    bool cancelled = false;
+    bool failed = false;
+    bool stopped_by_eog = false;
+
+    // ---------------- prompt evaluation (chunked by n_batch) ----------------
+    const int64_t prompt_start_ns = nowNs();
+    syncThreads();
+    size_t offset = common;
+    while (offset < prompt_tokens.size()) {
+        if (session->cancel_flag.load(std::memory_order_acquire)) {
+            cancelled = true;
+            break;
+        }
+        // Apply any thread-affinity / thread-count changes requested since the last chunk.
+        affinity.repin(session->big_core_mask.load(std::memory_order_acquire));
+        syncThreads();
+
+        const size_t chunk =
+            std::min(static_cast<size_t>(n_batch), prompt_tokens.size() - offset);
+        llama_batch_ext_clear(batch);
+        bool build_ok = true;
+        for (size_t i = 0; i < chunk; ++i) {
+            const size_t token_index = offset + i;
+            const int32_t idx =
+                llama_batch_ext_add_token(batch, 0, prompt_tokens[token_index]);
+            if (idx < 0) {
+                build_ok = false;
+                break;
+            }
+            const llama_pos pos = static_cast<llama_pos>(token_index);
+            if (!llama_batch_ext_set_pos(batch, idx, &pos)) {
+                build_ok = false;
+                break;
+            }
+            // Only the final prompt token needs logits for the first sample.
+            if (token_index + 1 == prompt_tokens.size() &&
+                !llama_batch_ext_set_output_logits(batch, idx, true)) {
+                build_ok = false;
+                break;
+            }
+        }
+        if (!build_ok) {
+            failed = true;
+            break;
+        }
+
+        const int32_t rc = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+        if (rc != 0) {
+            if (rc == 2) {
+                cancelled = true;
+            } else {
+                failed = true;
+                __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                    "nativeGenerateStream: prompt decode failed (rc=%d, "
+                                    "offset=%zu, chunk=%zu)",
+                                    rc, offset, chunk);
+            }
+            // A failed/aborted llama_process can leave partially-applied KV state, so reset it.
+            if (mem != nullptr) {
+                llama_memory_clear(mem, true);
+            }
+            cached.clear();
+            break;
+        }
+        cached.insert(cached.end(),
+                      prompt_tokens.begin() + static_cast<std::ptrdiff_t>(offset),
+                      prompt_tokens.begin() +
+                          static_cast<std::ptrdiff_t>(offset + chunk));
+        offset += chunk;
+    }
+    const int64_t prompt_end_ns = nowNs();
+    const int64_t prompt_eval_ns = std::max<int64_t>(0, prompt_end_ns - prompt_start_ns);
+
+    // ---------------- sampler chain ----------------
+    const bool prompt_complete = !cancelled && !failed && offset == prompt_tokens.size();
+    llama_sampler* chain = nullptr;
+    if (prompt_complete && max_tokens > 0) {
+        llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
+        sparams.no_perf = true;
+        chain = llama_sampler_chain_init(sparams);
+        if (chain == nullptr) {
+            failed = true;
+        } else {
+            const int32_t n_vocab = llama_vocab_n_tokens(vocab);
+
+            // Penalties (repetition / presence / frequency) first so they apply to the raw
+            // candidate set.
+            const int32_t penalty_last_n = repeat_last_n > 0 ? repeat_last_n : 0;
+            const float penalty_repeat =
+                (std::isfinite(repeat_penalty) && repeat_penalty > 0.0f) ? repeat_penalty : 1.0f;
+            const float penalty_freq =
+                std::isfinite(frequency_penalty) ? frequency_penalty : 0.0f;
+            const float penalty_present =
+                std::isfinite(presence_penalty) ? presence_penalty : 0.0f;
+            if (penalty_last_n > 0 &&
+                (penalty_repeat != 1.0f || penalty_freq != 0.0f || penalty_present != 0.0f)) {
+                llama_sampler_chain_add(
+                    chain, llama_sampler_init_penalties(n_vocab, penalty_last_n,
+                                                        penalty_repeat, penalty_freq,
+                                                        penalty_present));
+            }
+
+            // Grammar constraint. It must run before top-k/top-p/min-p/temperature: those
+            // truncate the candidate set and could otherwise discard every grammar-valid token.
+            if (json_mode == JNI_TRUE) {
+                llama_sampler* grammar = llama_sampler_init_grammar(vocab, kJsonGbnf, "root");
+                if (grammar != nullptr) {
+                    llama_sampler_chain_add(chain, grammar);
+                } else {
+                    __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                        "JSON grammar init failed; continuing without grammar");
+                }
+            }
+
+            if (top_k > 0) {
+                llama_sampler_chain_add(chain, llama_sampler_init_top_k(top_k));
+            }
+            if (std::isfinite(top_p) && top_p > 0.0f) {
+                llama_sampler_chain_add(
+                    chain, llama_sampler_init_top_p(std::min(1.0f, top_p), 1));
+            }
+            if (std::isfinite(min_p) && min_p > 0.0f) {
+                llama_sampler_chain_add(
+                    chain, llama_sampler_init_min_p(std::min(1.0f, min_p), 1));
+            }
+
+            const bool greedy = !(std::isfinite(temperature) && temperature > 0.0f);
+            if (!greedy) {
+                llama_sampler_chain_add(chain, llama_sampler_init_temp(temperature));
+            }
+            if (greedy) {
+                llama_sampler_chain_add(chain, llama_sampler_init_greedy());
+            } else {
+                const uint32_t seed_u = seed < 0 ? LLAMA_DEFAULT_SEED
+                                                 : static_cast<uint32_t>(seed);
+                llama_sampler_chain_add(chain, llama_sampler_init_dist(seed_u));
+            }
+        }
+    }
+
+    // ---------------- streaming callback plumbing ----------------
+    bool callback_alive = true;
+    auto emitBytes = [&](const uint8_t* data, size_t len) -> bool {
+        if (!callback_alive || len == 0) {
+            return true;
+        }
+        if (env->ExceptionCheck()) {
+            callback_alive = false;
+            return false;
+        }
+        jbyteArray bytes = env->NewByteArray(static_cast<jsize>(len));
+        if (bytes == nullptr) {
+            callback_alive = false;
+            return false;
+        }
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(len),
+                                reinterpret_cast<const jbyte*>(data));
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(bytes);
+            callback_alive = false;
+            return false;
+        }
+        const jboolean keep_going = env->CallBooleanMethod(callback, on_token, bytes);
+        env->DeleteLocalRef(bytes);
+        if (env->ExceptionCheck()) {
+            // Propagate the Kotlin exception after we have cleaned up native resources.
+            callback_alive = false;
+            return false;
+        }
+        if (keep_going == JNI_FALSE) {
+            // Caller asked to stop (stop sequence matched / consumer gone). Stop promptly,
+            // but this is not an external cancellation.
+            callback_alive = false;
+            return false;
+        }
+        return true;
+    };
+
+    std::string holdback;
+    auto flushCompleteHoldback = [&]() -> bool {
+        const size_t complete = utf8CompletePrefixLength(holdback);
+        if (complete == 0) {
+            return true;
+        }
+        const bool ok =
+            emitBytes(reinterpret_cast<const uint8_t*>(holdback.data()), complete);
+        holdback.erase(0, complete);
+        return ok;
+    };
+
+    // ---------------- decode loop ----------------
+    int64_t completion_tokens = 0;
+    const int64_t eval_start_ns = prompt_end_ns;
+    int64_t eval_end_ns = eval_start_ns;
+
+    if (chain != nullptr) {
+        for (int32_t step = 0; step < max_tokens; ++step) {
+            if (session->cancel_flag.load(std::memory_order_acquire)) {
+                cancelled = true;
+                break;
+            }
+            if (!callback_alive) {
+                break;
+            }
+
+            const llama_token id = llama_sampler_sample(chain, ctx, -1);
+            if (id == LLAMA_TOKEN_NULL) {
+                failed = true;
+                break;
+            }
+            if (llama_vocab_is_eog(vocab, id)) {
+                stopped_by_eog = true;
+                break;
+            }
+
+            std::string piece;
+            if (!tokenToPiece(vocab, id, piece)) {
+                failed = true;
+                break;
+            }
+            ++completion_tokens;
+
+            if (!piece.empty()) {
+                holdback.append(piece);
+                if (!flushCompleteHoldback()) {
+                    // Callback returned false or threw; emitBytes has recorded which.
+                    break;
+                }
+            }
+
+            // Feed the generated token back for the next step unless cancellation or a full
+            // context prevents it. The KV cache stays consistent: cached_tokens is only grown
+            // after a successful llama_process().
+            if (session->cancel_flag.load(std::memory_order_acquire)) {
+                cancelled = true;
+                break;
+            }
+            if (!callback_alive) {
+                break;
+            }
+            if (cached.size() >= static_cast<size_t>(n_ctx)) {
+                break;
+            }
+
+            affinity.repin(session->big_core_mask.load(std::memory_order_acquire));
+            syncThreads();
+
+            llama_batch_ext_clear(batch);
+            const int32_t idx = llama_batch_ext_add_token(batch, 0, id);
+            if (idx < 0) {
+                failed = true;
+                break;
+            }
+            const llama_pos pos = static_cast<llama_pos>(cached.size());
+            if (!llama_batch_ext_set_pos(batch, idx, &pos) ||
+                !llama_batch_ext_set_output_logits(batch, idx, true)) {
+                failed = true;
+                break;
+            }
+            const int32_t rc = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+            if (rc != 0) {
+                if (rc == 2) {
+                    cancelled = true;
+                } else {
+                    failed = true;
+                    __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                        "nativeGenerateStream: token decode failed (rc=%d)",
+                                        rc);
+                }
+                if (mem != nullptr) {
+                    llama_memory_clear(mem, true);
+                }
+                cached.clear();
+                break;
+            }
+            cached.push_back(id);
+        }
+
+        eval_end_ns = nowNs();
+        llama_sampler_free(chain);
+        chain = nullptr;
+    }
+
+    // Flush any bytes still held back (e.g. a trailing incomplete UTF-8 sequence at EOS).
+    if (callback_alive && !holdback.empty()) {
+        emitBytes(reinterpret_cast<const uint8_t*>(holdback.data()), holdback.size());
+        holdback.clear();
+    }
+
+    const int64_t eval_ns = std::max<int64_t>(0, eval_end_ns - eval_start_ns);
+
+    __android_log_print(
+        ANDROID_LOG_DEBUG, kLogTag,
+        "nativeGenerateStream: prompt=%lld, completion=%lld, reused=%lld, "
+        "prompt_eval=%.2f ms, eval=%.2f ms, eog=%d, cancelled=%d",
+        static_cast<long long>(prompt_token_count),
+        static_cast<long long>(completion_tokens), static_cast<long long>(kv_reused),
+        static_cast<double>(prompt_eval_ns) / 1.0e6, static_cast<double>(eval_ns) / 1.0e6,
+        stopped_by_eog ? 1 : 0, (cancelled || failed) ? 1 : 0);
+
+    // A failed request is surfaced through the cancelled flag: NativeGenStats has no separate
+    // error field, and Kotlin then reports the stream as not completed normally.
+    return makeStats(prompt_token_count, completion_tokens, kv_reused, prompt_eval_ns, eval_ns,
+                     stopped_by_eog, cancelled || failed);
+}
+
+JNIEXPORT void JNICALL JNI_FN(nativeCancel)(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr) {
+        return;
+    }
+    session->cancel_flag.store(true, std::memory_order_release);
+}
+
+JNIEXPORT jfloatArray JNICALL JNI_FN(nativeEmbed)(JNIEnv* env, jobject /*thiz*/, jlong handle,
+                                                  jbyteArray text_utf8) {
+    LlamaSession* session = asSession(handle);
+    if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
+        session->vocab == nullptr || session->batch == nullptr) {
+        return emptyFloatArray(env);
+    }
+
+    const llama_vocab* vocab = session->vocab;
+    llama_context* ctx = session->ctx;
+    llama_batch_ext* batch = session->batch;
+
+    // Apply the latest desired thread counts before the embedding pass (single call site on the
+    // embedding thread, so this cannot race with nativeUpdateThreads()).
+    {
+        int32_t decode_threads = session->decode_threads.load(std::memory_order_acquire);
+        if (decode_threads < 1) {
+            decode_threads = 1;
+        }
+        int32_t prefill_threads = session->prefill_threads.load(std::memory_order_acquire);
+        if (prefill_threads < 1) {
+            prefill_threads = decode_threads;
+        }
+        llama_set_n_threads(ctx, decode_threads, prefill_threads);
+    }
+
+    std::string text;
+    if (!readByteArray(env, text_utf8, text)) {
+        return emptyFloatArray(env);
+    }
+
+    std::vector<llama_token> tokens;
+    if (!tokenizeUtf8(vocab, text, true, true, tokens)) {
+        return emptyFloatArray(env);
+    }
+    appendFallbackBos(vocab, tokens);
+
+    const bool has_encoder = llama_model_has_encoder(session->model);
+    const bool has_decoder = llama_model_has_decoder(session->model);
+    // Encoder-only models (e.g. T5 encoder) need llama_process(ENCODE); decoder-only and
+    // encoder-decoder models go through DECODE so pooling/embedding extraction works.
+    const bool use_encode = has_encoder && !has_decoder;
+
+    const int32_t n_ctx =
+        session->n_ctx > 0 ? session->n_ctx : static_cast<int32_t>(llama_n_ctx(ctx));
+    int32_t token_limit;
+    if (use_encode) {
+        const uint32_t ubatch = session->n_ubatch > 0 ? session->n_ubatch : llama_n_ubatch(ctx);
+        token_limit = ubatch > 0 ? static_cast<int32_t>(ubatch) : 256;
+    } else {
+        token_limit = session->n_batch > 0 ? static_cast<int32_t>(session->n_batch)
+                                           : static_cast<int32_t>(llama_n_batch(ctx));
+    }
+    if (n_ctx > 0 && token_limit > n_ctx) {
+        token_limit = n_ctx;
+    }
+    if (token_limit < 1) {
+        token_limit = 1;
+    }
+    if (tokens.size() > static_cast<size_t>(token_limit)) {
+        // Keep the beginning of long inputs; this matches how embedding models are normally fed.
+        tokens.resize(static_cast<size_t>(token_limit));
+    }
+
+    // Switch to embedding output and start from a clean KV cache / prefix state.
+    llama_set_embeddings(ctx, true);
+    llama_memory_t mem = llama_get_memory(ctx);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+
+    bool ok = true;
+    llama_batch_ext_clear(batch);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        if (idx < 0) {
+            ok = false;
+            break;
+        }
+        const llama_pos pos = static_cast<llama_pos>(i);
+        if (!llama_batch_ext_set_pos(batch, idx, &pos) ||
+            !llama_batch_ext_set_output_embd(batch, idx, true)) {
+            ok = false;
+            break;
+        }
+    }
+    if (ok) {
+        const int32_t rc = llama_process(
+            ctx, use_encode ? LLAMA_PROCESS_TYPE_ENCODE : LLAMA_PROCESS_TYPE_DECODE, batch);
+        if (rc != 0) {
+            ok = false;
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "nativeEmbed: llama_process failed (rc=%d, encode=%d)", rc,
+                                use_encode ? 1 : 0);
+        }
+    }
+
+    const enum llama_pooling_type pooling = llama_pooling_type(ctx);
+    int32_t dim = llama_model_n_embd_out(session->model);
+    if (dim <= 0) {
+        dim = llama_model_n_embd(session->model);
+    }
+    if (pooling == LLAMA_POOLING_TYPE_RANK) {
+        dim = static_cast<int32_t>(llama_model_n_cls_out(session->model));
+    }
+
+    jfloatArray result = nullptr;
+    if (ok && dim > 0) {
+        const float* seq = nullptr;
+        if (pooling != LLAMA_POOLING_TYPE_NONE) {
+            seq = llama_get_embeddings_seq(ctx, 0);
+        }
+        const float* ith = seq != nullptr ? nullptr : llama_get_embeddings_ith(ctx, -1);
+
+        auto publish = [&](const float* data) {
+            std::vector<float> out(static_cast<size_t>(dim));
+            double norm2 = 0.0;
+            for (int32_t i = 0; i < dim; ++i) {
+                const double v = static_cast<double>(data[i]);
+                out[static_cast<size_t>(i)] = static_cast<float>(v);
+                norm2 += v * v;
+            }
+            // L2-normalize to a unit vector. A zero vector is left as zeros.
+            if (norm2 > 1e-24) {
+                const float inv_norm = static_cast<float>(1.0 / std::sqrt(norm2));
+                for (float& v : out) {
+                    v *= inv_norm;
+                }
+            }
+            jfloatArray array = env->NewFloatArray(dim);
+            if (array != nullptr) {
+                env->SetFloatArrayRegion(array, 0, dim, out.data());
+                result = array;
+            }
+        };
+
+        if (seq != nullptr) {
+            publish(seq);
+        } else if (pooling == LLAMA_POOLING_TYPE_NONE) {
+            // Per-token embeddings: mean-pool them (as the bridge contract requests), falling
+            // back to the last token if the full matrix is unavailable.
+            const float* all = llama_get_embeddings(ctx);
+            if (all != nullptr && !tokens.empty()) {
+                std::vector<double> sum(static_cast<size_t>(dim), 0.0);
+                for (size_t t = 0; t < tokens.size(); ++t) {
+                    const float* row = all + t * static_cast<size_t>(dim);
+                    for (int32_t j = 0; j < dim; ++j) {
+                        sum[static_cast<size_t>(j)] += static_cast<double>(row[j]);
+                    }
+                }
+                const double inv_count = 1.0 / static_cast<double>(tokens.size());
+                std::vector<float> mean(static_cast<size_t>(dim));
+                double norm2 = 0.0;
+                for (int32_t j = 0; j < dim; ++j) {
+                    const double v = sum[static_cast<size_t>(j)] * inv_count;
+                    mean[static_cast<size_t>(j)] = static_cast<float>(v);
+                    norm2 += v * v;
+                }
+                if (norm2 > 1e-24) {
+                    const float inv_norm = static_cast<float>(1.0 / std::sqrt(norm2));
+                    for (float& v : mean) {
+                        v *= inv_norm;
+                    }
+                }
+                result = env->NewFloatArray(dim);
+                if (result != nullptr) {
+                    env->SetFloatArrayRegion(result, 0, dim, mean.data());
+                }
+            } else if (ith != nullptr) {
+                publish(ith);
+            }
+        } else if (ith != nullptr) {
+            publish(ith);
+        }
+    }
+
+    // Restore the context to its configured mode and drop the embedding pass's KV entries so
+    // the next generation starts with a cache that matches cached_tokens (empty).
+    llama_set_embeddings(ctx, session->embeddings_enabled);
+    if (mem != nullptr) {
+        llama_memory_clear(mem, true);
+    }
+    session->cached_tokens.clear();
+
+    if (result == nullptr) {
+        return emptyFloatArray(env);
+    }
+    return result;
+}
+
+} // extern "C"
