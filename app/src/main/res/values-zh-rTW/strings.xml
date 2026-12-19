@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Notifications -->
-    <string name="app_name">PocketLLMAPI</string>
+    <string name="app_name">PhoneLLMAPI</string>
     <string name="app_subtitle">llama.cpp · Ollama API 伺服器</string>
-    <string name="notification_channel_name">PocketLLMAPI 伺服器</string>
+    <string name="notification_channel_name">PhoneLLMAPI 伺服器</string>
     <string name="notification_channel_desc">本機 LLM API 伺服器狀態與 WakeLock 監控</string>
     <string name="notification_action_stop">停止伺服器</string>
     <string name="notification_action_reclaim">釋放記憶體</string>
@@ -276,7 +276,7 @@
     <string name="settings_cors_title">允許所有 CORS 來源（*）</string>
     <string name="settings_cors_subtitle">允許 Open WebUI 等瀏覽器用戶端直接呼叫此伺服器</string>
     <string name="settings_mdns_title">mDNS 區域網路探索（_ollama._tcp）</string>
-    <string name="settings_mdns_subtitle">在您的區域 Wi-Fi 網路中自動通告 PocketLLMAPI</string>
+    <string name="settings_mdns_subtitle">在您的區域 Wi-Fi 網路中自動通告 PhoneLLMAPI</string>
     <string name="settings_auth_title">要求 Bearer API 金鑰</string>
     <string name="settings_auth_subtitle">所有 /api/* 與 /v1/* 請求都必須包含 Authorization 標頭</string>
     <string name="settings_rpm_title">速率限制（每分鐘請求數）</string>
@@ -286,7 +286,7 @@
     <string name="settings_appearance_title">外觀</string>
     <string name="settings_appearance_subtitle">Material 3 Expressive 動態效果與 Android 12+ 動態色彩</string>
     <string name="settings_dynamic_color_title">動態色彩（桌布主題）</string>
-    <string name="settings_dynamic_color_subtitle">關閉後改用 PocketLLMAPI 的電光青與紫外線配色</string>
+    <string name="settings_dynamic_color_subtitle">關閉後改用 PhoneLLMAPI 的電光青與紫外線配色</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">正常</string>
@@ -391,4 +391,9 @@
     <string name="thinking_effort_medium">中 (1K)</string>
     <string name="thinking_effort_high">高 (4K)</string>
     <string name="thinking_effort_max">無限制</string>
+    <string name="shizuku_kill_all_warning_title">警告：am kill-all</string>
+    <string name="shizuku_kill_all_warning">將透過 Shizuku 執行 `am kill-all`，強制終止其他應用程式的背景程序。其他應用程式中未儲存的工作或背景工作可能會遺失。前景應用程式與執行中的服務不會被終止。</string>
+    <string name="shizuku_kill_all_confirm_title">執行 am kill-all？</string>
+    <string name="shizuku_kill_all_confirm_message">將終止其他應用程式的背景程序以釋放記憶體。要繼續嗎？</string>
+    <string name="action_run_anyway">繼續執行</string>
 </resources>

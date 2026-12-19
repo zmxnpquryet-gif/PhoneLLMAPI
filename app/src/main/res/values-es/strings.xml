@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Notifications -->
-    <string name="app_name">PocketLLMAPI</string>
+    <string name="app_name">PhoneLLMAPI</string>
     <string name="app_subtitle">llama.cpp · Servidor de API de Ollama</string>
-    <string name="notification_channel_name">Servidor PocketLLMAPI</string>
+    <string name="notification_channel_name">Servidor PhoneLLMAPI</string>
     <string name="notification_channel_desc">Estado del servidor local de API LLM y supervisión de WakeLock</string>
     <string name="notification_action_stop">Detener servidor</string>
     <string name="notification_action_reclaim">Liberar RAM</string>
@@ -276,7 +276,7 @@
     <string name="settings_cors_title">Permitir todos los orígenes CORS (*)</string>
     <string name="settings_cors_subtitle">Permite que clientes de navegador como Open WebUI llamen directamente a este servidor</string>
     <string name="settings_mdns_title">Detección mDNS en LAN (_ollama._tcp)</string>
-    <string name="settings_mdns_subtitle">Anuncia PocketLLMAPI automáticamente en tu red Wi-Fi local</string>
+    <string name="settings_mdns_subtitle">Anuncia PhoneLLMAPI automáticamente en tu red Wi-Fi local</string>
     <string name="settings_auth_title">Requerir clave de API Bearer</string>
     <string name="settings_auth_subtitle">Requiere el encabezado Authorization en todas las solicitudes /api/* y /v1/*</string>
     <string name="settings_rpm_title">Límite de velocidad (solicitudes / min)</string>
@@ -286,7 +286,7 @@
     <string name="settings_appearance_title">Apariencia</string>
     <string name="settings_appearance_subtitle">Movimiento Material 3 Expressive y color dinámico de Android 12+</string>
     <string name="settings_dynamic_color_title">Color dinámico (tema del fondo de pantalla)</string>
-    <string name="settings_dynamic_color_subtitle">Desactívalo para usar la paleta Cian eléctrico y ultravioleta de PocketLLMAPI</string>
+    <string name="settings_dynamic_color_subtitle">Desactívalo para usar la paleta Cian eléctrico y ultravioleta de PhoneLLMAPI</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">Normal</string>
@@ -391,4 +391,9 @@
     <string name="thinking_effort_medium">Medio (1K)</string>
     <string name="thinking_effort_high">Alto (4K)</string>
     <string name="thinking_effort_max">Máximo</string>
+    <string name="shizuku_kill_all_warning_title">Advertencia: am kill-all</string>
+    <string name="shizuku_kill_all_warning">Esto ejecuta `am kill-all` mediante Shizuku, que finaliza forzosamente los procesos en segundo plano de otras apps. Se pueden perder trabajos sin guardar o tareas en segundo plano de otras apps. Las apps en primer plano y los servicios activos no se cierran.</string>
+    <string name="shizuku_kill_all_confirm_title">¿Ejecutar am kill-all?</string>
+    <string name="shizuku_kill_all_confirm_message">Se cerrarán procesos en segundo plano de otras apps para liberar RAM. ¿Continuar?</string>
+    <string name="action_run_anyway">Ejecutar de todos modos</string>
 </resources>

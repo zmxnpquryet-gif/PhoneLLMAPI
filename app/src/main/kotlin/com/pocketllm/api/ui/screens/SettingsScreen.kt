@@ -65,6 +65,8 @@ import com.pocketllm.api.shizuku.ShizukuAvailability
 import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.system.NetworkAddressKind
 import com.pocketllm.api.ui.PocketLlmUiState
+import com.pocketllm.api.ui.components.AmKillAllConfirmDialog
+import com.pocketllm.api.ui.components.AmKillAllWarningBanner
 import com.pocketllm.api.ui.components.ExpressiveSectionHeader
 import com.pocketllm.api.ui.components.ExpressiveStatusBadge
 import com.pocketllm.api.ui.theme.PocketColors
@@ -88,6 +90,7 @@ fun SettingsScreen(
 ) {
     val s = state.settings
     var showApiKey by rememberSaveable { mutableStateOf(false) }
+    var showReclaimConfirm by remember { mutableStateOf(false) }
     var portDraft by remember(s.port) { mutableStateOf(s.port.toString()) }
     var ctxSliderValue by remember(s.contextLength) {
         mutableFloatStateOf(s.contextLength.coerceIn(512, 32_768).toFloat())
@@ -101,6 +104,13 @@ fun SettingsScreen(
             (if (s.defaultThinkingBudget > 0) s.defaultThinkingBudget else 1024)
                 .coerceIn(64, 8192)
                 .toFloat(),
+        )
+    }
+
+    if (showReclaimConfirm) {
+        AmKillAllConfirmDialog(
+            onDismiss = { showReclaimConfirm = false },
+            onConfirm = onReclaimRam,
         )
     }
 
@@ -659,7 +669,7 @@ fun SettingsScreen(
 
                 if (shizukuReady) {
                     FilledTonalButton(
-                        onClick = onReclaimRam,
+                        onClick = { showReclaimConfirm = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = CircleShape,
                     ) {
@@ -678,6 +688,8 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                AmKillAllWarningBanner()
             }
         }
 

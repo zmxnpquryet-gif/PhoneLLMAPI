@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Notifications -->
-    <string name="app_name">PocketLLMAPI</string>
+    <string name="app_name">PhoneLLMAPI</string>
     <string name="app_subtitle">llama.cpp · Ollama API 서버</string>
-    <string name="notification_channel_name">PocketLLMAPI 서버</string>
+    <string name="notification_channel_name">PhoneLLMAPI 서버</string>
     <string name="notification_channel_desc">로컬 LLM API 서버 상태 및 WakeLock 모니터링</string>
     <string name="notification_action_stop">서버 중지</string>
     <string name="notification_action_reclaim">RAM 확보</string>
@@ -276,7 +276,7 @@
     <string name="settings_cors_title">모든 CORS 오리진 허용 (*)</string>
     <string name="settings_cors_subtitle">Open WebUI 같은 브라우저 클라이언트가 이 서버를 직접 호출할 수 있습니다</string>
     <string name="settings_mdns_title">mDNS LAN 검색 (_ollama._tcp)</string>
-    <string name="settings_mdns_subtitle">로컬 Wi-Fi 네트워크에 PocketLLMAPI를 자동으로 알립니다</string>
+    <string name="settings_mdns_subtitle">로컬 Wi-Fi 네트워크에 PhoneLLMAPI를 자동으로 알립니다</string>
     <string name="settings_auth_title">Bearer API 키 요구</string>
     <string name="settings_auth_subtitle">모든 /api/* 및 /v1/* 요청에 Authorization 헤더를 요구합니다</string>
     <string name="settings_rpm_title">속도 제한 (분당 요청 수)</string>
@@ -286,7 +286,7 @@
     <string name="settings_appearance_title">화면 모양</string>
     <string name="settings_appearance_subtitle">Material 3 Expressive 모션 및 Android 12+ 다이내믹 컬러</string>
     <string name="settings_dynamic_color_title">다이내믹 컬러 (배경화면 테마)</string>
-    <string name="settings_dynamic_color_subtitle">끄면 PocketLLMAPI Electric Cyan &amp; Ultraviolet 팔레트를 사용합니다</string>
+    <string name="settings_dynamic_color_subtitle">끄면 PhoneLLMAPI Electric Cyan &amp; Ultraviolet 팔레트를 사용합니다</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">정상</string>
@@ -391,4 +391,9 @@
     <string name="thinking_effort_medium">보통 (1K)</string>
     <string name="thinking_effort_high">높음 (4K)</string>
     <string name="thinking_effort_max">무제한</string>
+    <string name="shizuku_kill_all_warning_title">주의: am kill-all</string>
+    <string name="shizuku_kill_all_warning">Shizuku로 `am kill-all`을 실행해 다른 앱들의 백그라운드 프로세스를 강제 종료합니다. 저장하지 않은 작업이나 백그라운드 작업이 유실될 수 있습니다. 포그라운드 앱과 실행 중인 서비스는 종료되지 않습니다.</string>
+    <string name="shizuku_kill_all_confirm_title">am kill-all을 실행할까요?</string>
+    <string name="shizuku_kill_all_confirm_message">RAM 확보를 위해 다른 앱의 백그라운드 프로세스가 종료됩니다. 계속할까요?</string>
+    <string name="action_run_anyway">계속 실행</string>
 </resources>

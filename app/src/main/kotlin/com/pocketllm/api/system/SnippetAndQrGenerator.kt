@@ -213,7 +213,7 @@ object ClientSnippetGenerator {
 
             payload = {
                 "model": MODEL,
-                "messages": [{"role": "user", "content": "Hello from PocketLLM!"}],
+                "messages": [{"role": "user", "content": "Hello from PhoneLLMAPI!"}],
                 "stream": False,
             }
             request = urllib.request.Request(
@@ -229,7 +229,7 @@ object ClientSnippetGenerator {
     }
 
     private fun chatPayload(modelId: String): String =
-        """{"model":${jsonString(modelId.trim())},"messages":[{"role":"user","content":"Hello from PocketLLM!"}],"stream":false}"""
+        """{"model":${jsonString(modelId.trim())},"messages":[{"role":"user","content":"Hello from PhoneLLMAPI!"}],"stream":false}"""
 
     private fun headerLines(apiKey: String?): List<String> = buildList {
         add("Content-Type: application/json")

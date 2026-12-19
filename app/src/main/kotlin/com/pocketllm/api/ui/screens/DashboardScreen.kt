@@ -80,6 +80,8 @@ import com.pocketllm.api.system.NetworkAddressKind
 import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.system.QrCodeGenerator
 import com.pocketllm.api.ui.PocketLlmUiState
+import com.pocketllm.api.ui.components.AmKillAllConfirmDialog
+import com.pocketllm.api.ui.components.AmKillAllWarningBanner
 import com.pocketllm.api.ui.components.CopyableSnippetCard
 import com.pocketllm.api.ui.components.ExpressiveMetricTile
 import com.pocketllm.api.ui.components.ExpressiveSectionHeader
@@ -107,6 +109,7 @@ fun DashboardScreen(
     val isRunning = state.serverState is ServerState.Running
     val isStarting = state.serverState is ServerState.Starting
     var showQrDialog by remember { mutableStateOf(false) }
+    var showReclaimConfirm by remember { mutableStateOf(false) }
     var selectedSnippetIdx by rememberSaveable { mutableIntStateOf(0) }
     var selectedEndpointOverride by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -201,6 +204,13 @@ fun DashboardScreen(
         )
     }
 
+    if (showReclaimConfirm) {
+        AmKillAllConfirmDialog(
+            onDismiss = { showReclaimConfirm = false },
+            onConfirm = onReclaimRam,
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
@@ -215,7 +225,7 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PocketLLMAPI",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Black,
                         maxLines = 1,
@@ -758,34 +768,39 @@ fun DashboardScreen(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.dashboard_shizuku_reclaim_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (state.shizukuState.lastReclaimedMb > 0) {
-                                    stringResource(
-                                        R.string.dashboard_shizuku_reclaim_recent,
-                                        state.shizukuState.lastReclaimedMb,
-                                    )
-                                } else {
-                                    stringResource(R.string.dashboard_shizuku_reclaim_desc)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.dashboard_shizuku_reclaim_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (state.shizukuState.lastReclaimedMb > 0) {
+                                        stringResource(
+                                            R.string.dashboard_shizuku_reclaim_recent,
+                                            state.shizukuState.lastReclaimedMb,
+                                        )
+                                    } else {
+                                        stringResource(R.string.dashboard_shizuku_reclaim_desc)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilledTonalButton(onClick = { showReclaimConfirm = true }) {
+                                Text(stringResource(R.string.dashboard_btn_reclaim_ram))
+                            }
                         }
-                        FilledTonalButton(onClick = onReclaimRam) {
-                            Text(stringResource(R.string.dashboard_btn_reclaim_ram))
-                        }
+                        AmKillAllWarningBanner()
                     }
                 }
             }

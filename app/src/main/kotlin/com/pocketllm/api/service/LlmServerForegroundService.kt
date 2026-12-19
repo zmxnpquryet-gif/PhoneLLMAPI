@@ -777,7 +777,7 @@ class LlmServerForegroundService : Service() {
         private const val REQUEST_RECLAIM = 3
 
         private const val WILDCARD_HOST = "0.0.0.0"
-        private const val MDNS_SERVICE_NAME = "PocketLLM"
+        private const val MDNS_SERVICE_NAME = "PhoneLLMAPI"
 
         /** Material 3 baseline primary; colorized so the ongoing card reads as an M3 surface. */
         private val NOTIFICATION_COLOR: Int = Color.rgb(0x67, 0x50, 0xA4)

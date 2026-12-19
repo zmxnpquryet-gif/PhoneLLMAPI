@@ -130,7 +130,7 @@ fun LandscapeDashboardModeScreen(
                             ),
                     )
                     Text(
-                        text = "PocketLLMAPI",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Black,
                         maxLines = 1,

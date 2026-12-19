@@ -24,7 +24,7 @@ data class AppLanguageOption(
  * Manages per-app language selection across Android 8 (API 26) through Android 16+ (API 36+).
  *
  * - On Android 13+ (API 33+), delegates to the platform [LocaleManager] so the choice is also
- *   reflected in Android System Settings → Apps → PocketLLMAPI → Language.
+ *   reflected in Android System Settings → Apps → PhoneLLMAPI → Language.
  * - On Android 8–12 (API 26–32), persists the BCP-47 tag in SharedPreferences and wraps
  *   [Activity], [android.app.Service], and [android.app.Application] contexts with
  *   [Context.createConfigurationContext].

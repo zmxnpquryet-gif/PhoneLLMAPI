@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Notifications -->
-    <string name="app_name">PocketLLMAPI</string>
+    <string name="app_name">PhoneLLMAPI</string>
     <string name="app_subtitle">llama.cpp · Ollama API サーバー</string>
-    <string name="notification_channel_name">PocketLLMAPI サーバー</string>
+    <string name="notification_channel_name">PhoneLLMAPI サーバー</string>
     <string name="notification_channel_desc">ローカル LLM API サーバーの状態と WakeLock の監視</string>
     <string name="notification_action_stop">サーバーを停止</string>
     <string name="notification_action_reclaim">RAM を解放</string>
@@ -276,7 +276,7 @@
     <string name="settings_cors_title">すべての CORS オリジンを許可 (*)</string>
     <string name="settings_cors_subtitle">Open WebUI などのブラウザクライアントからこのサーバーを直接呼び出せます</string>
     <string name="settings_mdns_title">mDNS による LAN 検出 (_ollama._tcp)</string>
-    <string name="settings_mdns_subtitle">ローカルの Wi-Fi ネットワーク上で PocketLLMAPI を自動的に公開します</string>
+    <string name="settings_mdns_subtitle">ローカルの Wi-Fi ネットワーク上で PhoneLLMAPI を自動的に公開します</string>
     <string name="settings_auth_title">Bearer API キーを必須にする</string>
     <string name="settings_auth_subtitle">すべての /api/* と /v1/* リクエストに Authorization ヘッダーを必須にします</string>
     <string name="settings_rpm_title">レート制限 (リクエスト / 分)</string>
@@ -286,7 +286,7 @@
     <string name="settings_appearance_title">外観</string>
     <string name="settings_appearance_subtitle">Material 3 Expressive のモーションと Android 12 以上のダイナミックカラー</string>
     <string name="settings_dynamic_color_title">ダイナミックカラー (壁紙テーマ)</string>
-    <string name="settings_dynamic_color_subtitle">オフにすると PocketLLMAPI の Electric Cyan &amp; Ultraviolet パレットを使用します</string>
+    <string name="settings_dynamic_color_subtitle">オフにすると PhoneLLMAPI の Electric Cyan &amp; Ultraviolet パレットを使用します</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">正常</string>
@@ -391,4 +391,9 @@
     <string name="thinking_effort_medium">中 (1K)</string>
     <string name="thinking_effort_high">高 (4K)</string>
     <string name="thinking_effort_max">無制限</string>
+    <string name="shizuku_kill_all_warning_title">警告: am kill-all</string>
+    <string name="shizuku_kill_all_warning">Shizuku 経由で `am kill-all` を実行し、他アプリのバックグラウンドプロセスを強制終了します。保存されていない作業やバックグラウンド処理が失われる可能性があります。フォアグラウンドのアプリと実行中のサービスは終了しません。</string>
+    <string name="shizuku_kill_all_confirm_title">am kill-all を実行しますか？</string>
+    <string name="shizuku_kill_all_confirm_message">RAM 解放のため、他アプリのバックグラウンドプロセスを終了します。続行しますか？</string>
+    <string name="action_run_anyway">このまま実行</string>
 </resources>

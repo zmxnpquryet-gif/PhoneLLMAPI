@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Notifications -->
-    <string name="app_name">PocketLLMAPI</string>
+    <string name="app_name">PhoneLLMAPI</string>
     <string name="app_subtitle">llama.cpp · Ollama API Server</string>
-    <string name="notification_channel_name">PocketLLMAPI Server</string>
+    <string name="notification_channel_name">PhoneLLMAPI Server</string>
     <string name="notification_channel_desc">Local LLM API server status and WakeLock monitoring</string>
     <string name="notification_action_stop">Stop Server</string>
     <string name="notification_action_reclaim">Free RAM</string>
@@ -276,7 +276,7 @@
     <string name="settings_cors_title">Allow All CORS Origins (*)</string>
     <string name="settings_cors_subtitle">Allows browser clients such as Open WebUI to call this server directly</string>
     <string name="settings_mdns_title">mDNS LAN Discovery (_ollama._tcp)</string>
-    <string name="settings_mdns_subtitle">Advertises PocketLLMAPI automatically on your local Wi-Fi network</string>
+    <string name="settings_mdns_subtitle">Advertises PhoneLLMAPI automatically on your local Wi-Fi network</string>
     <string name="settings_auth_title">Require Bearer API Key</string>
     <string name="settings_auth_subtitle">Requires Authorization header on all /api/* and /v1/* requests</string>
     <string name="settings_rpm_title">Rate Limit (Requests / min)</string>
@@ -286,7 +286,7 @@
     <string name="settings_appearance_title">Appearance</string>
     <string name="settings_appearance_subtitle">Material 3 Expressive motion and Android 12+ Dynamic Color</string>
     <string name="settings_dynamic_color_title">Dynamic Color (Wallpaper Theme)</string>
-    <string name="settings_dynamic_color_subtitle">Turn off to use the PocketLLMAPI Electric Cyan &amp; Ultraviolet palette</string>
+    <string name="settings_dynamic_color_subtitle">Turn off to use the PhoneLLMAPI Electric Cyan &amp; Ultraviolet palette</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">Normal</string>
@@ -391,4 +391,9 @@
     <string name="thinking_effort_medium">Medium (1K)</string>
     <string name="thinking_effort_high">High (4K)</string>
     <string name="thinking_effort_max">Max</string>
+    <string name="shizuku_kill_all_warning_title">Warning: am kill-all</string>
+    <string name="shizuku_kill_all_warning">This runs `am kill-all` via Shizuku, which forcibly kills background processes of other apps. Unsaved work or background tasks in other apps may be lost. Foreground apps and active services are not killed.</string>
+    <string name="shizuku_kill_all_confirm_title">Run am kill-all?</string>
+    <string name="shizuku_kill_all_confirm_message">Other apps\' background processes will be killed to free RAM. Continue?</string>
+    <string name="action_run_anyway">Run anyway</string>
 </resources>
