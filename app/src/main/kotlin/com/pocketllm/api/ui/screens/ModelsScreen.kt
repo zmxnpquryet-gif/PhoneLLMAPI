@@ -1,5 +1,6 @@
 package com.pocketllm.api.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,9 +49,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketllm.api.R
 import com.pocketllm.api.data.CatalogModel
 import com.pocketllm.api.data.ModelCatalog
 import com.pocketllm.api.data.ModelTier
@@ -111,14 +114,13 @@ fun ModelsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "GGUF 모델 허브",
+                                text = stringResource(R.string.models_hub_title),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Black,
                             )
                             Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "설치된 GGUF %d개 · 현재 가용 RAM %.1f GB",
+                                text = stringResource(
+                                    R.string.models_hub_subtitle,
                                     realInstalledModels.size,
                                     availRamGb,
                                 ),
@@ -139,7 +141,7 @@ fun ModelsScreen(
                     ) {
                         Icon(Icons.Rounded.FileUpload, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("기기 내 .gguf 파일 직접 가져오기", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.models_btn_import), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -148,8 +150,8 @@ fun ModelsScreen(
         // 2. Installed Models
         item {
             ExpressiveSectionHeader(
-                title = "설치된 GGUF 모델",
-                subtitle = "Ollama 태그 이름으로 /api/chat · /api/generate · /v1/chat/completions에서 호출됩니다",
+                title = stringResource(R.string.models_installed_title),
+                subtitle = stringResource(R.string.models_installed_subtitle),
             )
         }
 
@@ -161,7 +163,7 @@ fun ModelsScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Text(
-                        text = "아직 설치된 GGUF 모델이 없습니다. 아래 카탈로그에서 다운로드하거나 위 버튼으로 기기 내 .gguf 파일을 가져오세요.",
+                        text = stringResource(R.string.models_installed_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -188,8 +190,8 @@ fun ModelsScreen(
         item {
             Spacer(Modifier.height(4.dp))
             ExpressiveSectionHeader(
-                title = "2026 모바일 GGUF 카탈로그",
-                subtitle = "2026-12 최신 1티어 · Qwen3.5 · Gemma 4 · LFM3 · EXAONE 4 · Ministral 3 · Granite 4.2",
+                title = stringResource(R.string.models_catalog_title),
+                subtitle = stringResource(R.string.models_catalog_subtitle),
             )
         }
 
@@ -203,13 +205,13 @@ fun ModelsScreen(
                 FilterChip(
                     selected = selectedTierName == "ALL",
                     onClick = { selectedTierName = "ALL" },
-                    label = { Text("전체 (${ModelCatalog.models.size})") },
+                    label = { Text(stringResource(R.string.models_filter_all, ModelCatalog.models.size)) },
                 )
                 ModelTier.entries.forEach { tier ->
                     FilterChip(
                         selected = selectedTierName == tier.name,
                         onClick = { selectedTierName = tier.name },
-                        label = { Text(tier.labelKo) },
+                        label = { Text(stringResource(tier.labelRes())) },
                     )
                 }
             }
@@ -234,8 +236,8 @@ fun ModelsScreen(
             item {
                 Spacer(Modifier.height(4.dp))
                 ExpressiveSectionHeader(
-                    title = "개발자용 API 연결 테스트 모델 (내장)",
-                    subtitle = "실제 LLM 가중치 없이 PC/앱에서 Ollama·OpenAI API 연결과 스트리밍만 점검하는 가상 에코 모델입니다",
+                    title = stringResource(R.string.models_dev_section_title),
+                    subtitle = stringResource(R.string.models_dev_section_subtitle),
                 )
             }
             item(key = diagnosticModel.id) {
@@ -313,7 +315,7 @@ private fun InstalledModelCard(
                 Spacer(Modifier.width(8.dp))
                 if (isLoaded) {
                     ExpressiveStatusBadge(
-                        label = "로드됨",
+                        label = stringResource(R.string.state_loaded),
                         isActive = true,
                         activeColor = PocketColors.Emerald,
                     )
@@ -324,15 +326,25 @@ private fun InstalledModelCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TagChip(if (model.isBuiltInDiagnostic) "내장 진단 엔진" else formatBytes(model.sizeBytes))
+                TagChip(
+                    if (model.isBuiltInDiagnostic) {
+                        stringResource(R.string.models_tag_diagnostic)
+                    } else {
+                        formatBytes(model.sizeBytes)
+                    },
+                )
                 TagChip(model.quantization)
                 if (model.supportsThinking) TagChip("Thinking")
                 if (model.isEmbedding) TagChip("Embedding")
             }
 
-            if (!model.isBuiltInDiagnostic && estimate.warning != null) {
+            if (!model.isBuiltInDiagnostic && !estimate.fitsComfortably) {
                 Text(
-                    text = estimate.warning!!,
+                    text = stringResource(
+                        R.string.models_installed_ram_warning,
+                        (estimate.totalEstimatedBytes / (1024L * 1024L)).toInt(),
+                        (availableRamBytes / (1024L * 1024L)).toInt(),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -355,7 +367,7 @@ private fun InstalledModelCard(
                     ) {
                         Icon(Icons.Rounded.Eject, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("메모리 언로드")
+                        Text(stringResource(R.string.models_btn_unload))
                     }
                 } else {
                     FilledTonalButton(
@@ -366,7 +378,7 @@ private fun InstalledModelCard(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("모델 로드")
+                        Text(stringResource(R.string.models_btn_load))
                     }
                 }
 
@@ -374,7 +386,7 @@ private fun InstalledModelCard(
                     IconButton(onClick = onDelete) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "모델 삭제",
+                            contentDescription = stringResource(R.string.cd_delete_model),
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -396,6 +408,8 @@ private fun CatalogModelCard(
     onLoad: () -> Unit,
 ) {
     val ramTight = item.minRamGb > availableRamGb * 1.15
+    val descriptionRes = catalogDescriptionRes(item.ollamaTag)
+    val descriptionText = if (descriptionRes != null) stringResource(descriptionRes) else item.descriptionKo
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -427,11 +441,11 @@ private fun CatalogModelCard(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                TagChip(item.tier.labelKo)
+                TagChip(stringResource(item.tier.labelRes()))
             }
 
             Text(
-                text = item.descriptionKo,
+                text = descriptionText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -442,7 +456,7 @@ private fun CatalogModelCard(
             ) {
                 TagChip(formatBytes(item.approxBytes))
                 TagChip("${item.paramSize} · ${item.quantization}")
-                TagChip(String.format(Locale.US, "권장 RAM %.1fGB+", item.minRamGb))
+                TagChip(stringResource(R.string.models_tag_rec_ram, item.minRamGb))
                 if (item.supportsThinking) {
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
                         Row(
@@ -459,7 +473,7 @@ private fun CatalogModelCard(
 
             if (ramTight) {
                 Text(
-                    text = "현재 가용 RAM보다 요구 메모리가 높습니다. Q4_0 KV 캐시 + Shizuku RAM 정리 사용을 권장합니다.",
+                    text = stringResource(R.string.models_ram_tight_warning),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -486,16 +500,20 @@ private fun CatalogModelCard(
                             tint = PocketColors.Emerald,
                             modifier = Modifier.size(18.dp),
                         )
-                        Text("설치 완료", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.models_status_installed),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                     FilledTonalButton(onClick = onLoad, shape = CircleShape) {
-                        Text("로드하기")
+                        Text(stringResource(R.string.models_btn_load_short))
                     }
                 }
             } else if (isActiveDownload) {
                 val speedMb = downloadProgress.bytesPerSec / (1024.0 * 1024.0)
                 val barLabel = if (dlStatus == "verifying") {
-                    "GGUF 무결성 검증 중..."
+                    stringResource(R.string.models_download_verifying)
                 } else {
                     String.format(
                         Locale.US,
@@ -520,7 +538,12 @@ private fun CatalogModelCard(
                     ) {
                         Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("중단", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.action_pause),
+                            maxLines = 1,
+                            softWrap = false,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                     OutlinedButton(
                         onClick = onCancel,
@@ -532,7 +555,12 @@ private fun CatalogModelCard(
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("취소", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.action_cancel),
+                            maxLines = 1,
+                            softWrap = false,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             } else if (isPausedDownload) {
@@ -544,7 +572,11 @@ private fun CatalogModelCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "중단됨 · ${formatBytes(downloadProgress.downloadedBytes)} / ${formatBytes(total)}",
+                            text = stringResource(
+                                R.string.models_download_paused,
+                                formatBytes(downloadProgress.downloadedBytes),
+                                formatBytes(total),
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -573,7 +605,12 @@ private fun CatalogModelCard(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("이어받기", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                            Text(
+                                stringResource(R.string.action_resume),
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                         OutlinedButton(
                             onClick = onCancel,
@@ -585,14 +622,21 @@ private fun CatalogModelCard(
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("취소", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                            Text(
+                                stringResource(R.string.action_cancel),
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
             } else {
                 if (isFailedDownload) {
+                    val downloadError = downloadProgress.error
+                        ?: stringResource(R.string.models_download_failed_default)
                     Text(
-                        text = "이전 다운로드 오류: ${downloadProgress.error ?: "연결이 중단되었습니다"}",
+                        text = stringResource(R.string.models_download_failed, downloadError),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -607,7 +651,12 @@ private fun CatalogModelCard(
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("다시 시도", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                            Text(
+                                stringResource(R.string.action_retry),
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                         OutlinedButton(
                             onClick = onCancel,
@@ -619,7 +668,12 @@ private fun CatalogModelCard(
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("취소", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                            Text(
+                                stringResource(R.string.action_cancel),
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 } else {
@@ -630,7 +684,10 @@ private fun CatalogModelCard(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("다운로드 (${formatBytes(item.approxBytes)})", fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.models_btn_download, formatBytes(item.approxBytes)),
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
@@ -662,4 +719,29 @@ private fun formatBytes(bytes: Long): String {
         val mb = bytes / (1024.0 * 1024.0)
         String.format(Locale.US, "%.0f MB", mb)
     }
+}
+
+@StringRes
+private fun ModelTier.labelRes(): Int = when (this) {
+    ModelTier.ULTRA_LIGHT -> R.string.models_tier_ultra_light
+    ModelTier.SWEET_SPOT -> R.string.models_tier_sweet_spot
+    ModelTier.FLAGSHIP -> R.string.models_tier_flagship
+    ModelTier.EMBEDDING -> R.string.models_tier_embedding
+}
+
+@StringRes
+private fun catalogDescriptionRes(ollamaTag: String): Int? = when (ollamaTag) {
+    "qwen3.5:4b" -> R.string.catalog_desc_qwen35_4b
+    "gemma4:e2b" -> R.string.catalog_desc_gemma4_e2b
+    "gemma4:e4b" -> R.string.catalog_desc_gemma4_e4b
+    "qwen3.5:9b" -> R.string.catalog_desc_qwen35_9b
+    "qwen3.5:2b" -> R.string.catalog_desc_qwen35_2b
+    "lfm3:1.7b" -> R.string.catalog_desc_lfm3_17b
+    "ministral-3:3b" -> R.string.catalog_desc_ministral3_3b
+    "granite4.2:3b" -> R.string.catalog_desc_granite42_3b
+    "exaone4:1.2b" -> R.string.catalog_desc_exaone4_12b
+    "qwen3.5:0.8b" -> R.string.catalog_desc_qwen35_08b
+    "embeddinggemma2" -> R.string.catalog_desc_embeddinggemma2
+    "qwen3-embedding:0.6b" -> R.string.catalog_desc_qwen3_embedding_06b
+    else -> null
 }

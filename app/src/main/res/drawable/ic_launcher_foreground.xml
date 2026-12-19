@@ -1,19 +1,81 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Subtle floating drop-shadow layer (+1.8dp Y offset) -->
+    <group android:translateY="1.8">
+        <path
+            android:pathData="M51.5,33 L41,33 Q31,33 31,43 L31,67 Q31,77 41,77 L65,77 Q75,77 75,67 L75,56.5"
+            android:strokeColor="#380A123A"
+            android:strokeWidth="5.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M42.5,48 L50.8,54.8 Q52,55.8 50.8,56.8 L42.5,63.6"
+            android:strokeColor="#380A123A"
+            android:strokeWidth="5.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M55.5,63.8 L64.5,63.8"
+            android:strokeColor="#380A123A"
+            android:strokeWidth="5.4"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#3D0A123A"
+            android:pathData="M69.5,26 C69.5,35.8 72.2,38.5 82,38.5 C72.2,38.5 69.5,41.2 69.5,51 C69.5,41.2 66.8,38.5 57,38.5 C66.8,38.5 69.5,35.8 69.5,26 Z" />
+    </group>
+
+    <!-- Open rounded API terminal frame -->
     <path
-        android:fillColor="#6EE7F9"
-        android:pathData="M34,36 L54,24 L74,36 L74,60 L54,72 L34,60 Z" />
+        android:pathData="M51.5,33 L41,33 Q31,33 31,43 L31,67 Q31,77 41,77 L65,77 Q75,77 75,67 L75,56.5"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="31"
+                android:startY="33"
+                android:endX="75"
+                android:endY="77">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFE6F4FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Prompt chevron '>' -->
     <path
-        android:fillColor="#0E1525"
-        android:pathData="M43,42 L54,35 L65,42 L65,55 L54,62 L43,55 Z" />
+        android:pathData="M42.5,48 L50.8,54.8 Q52,55.8 50.8,56.8 L42.5,63.6"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Ice-cyan prompt cursor '_' -->
     <path
-        android:fillColor="#A78BFA"
-        android:pathData="M48,48 A6,6 0 1,1 60,48 A6,6 0 1,1 48,48 Z" />
-    <path
-        android:fillColor="#34D399"
-        android:pathData="M38,76 L70,76 L70,81 L38,81 Z" />
+        android:pathData="M55.5,63.8 L64.5,63.8"
+        android:strokeColor="#FFBFF4FF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round" />
+
+    <!-- 4-point AI neural star bursting from the top-right corner -->
+    <path android:pathData="M69.5,26 C69.5,35.8 72.2,38.5 82,38.5 C72.2,38.5 69.5,41.2 69.5,51 C69.5,41.2 66.8,38.5 57,38.5 C66.8,38.5 69.5,35.8 69.5,26 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="69.5"
+                android:startY="26"
+                android:endX="69.5"
+                android:endY="51">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFC9F7FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

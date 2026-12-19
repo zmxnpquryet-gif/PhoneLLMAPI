@@ -13,17 +13,17 @@ enum class KvCacheType(
     val displayLabel: String,
     val bytesPerElem: Float,
 ) {
-    F16(0, "FP16 (최고 정밀도)", 2.0f),
-    Q8_0(1, "Q8_0 (권장·균형)", 1.06f),
-    Q4_0(2, "Q4_0 (극한 메모리 절약)", 0.56f),
+    F16(0, "FP16 (High Precision)", 2.0f),
+    Q8_0(1, "Q8_0 (Balanced)", 1.06f),
+    Q4_0(2, "Q4_0 (Compact)", 0.56f),
 }
 
 /** High-level tuning presets exposed in the UI. */
 enum class OptimizationProfile(val displayName: String) {
-    EXTREME_SPEED("극한 속도"),
-    BALANCED("균형"),
-    ULTRA_LOW_RAM("극한 절약"),
-    QUALITY("고품질"),
+    EXTREME_SPEED("Speed"),
+    BALANCED("Balanced"),
+    ULTRA_LOW_RAM("Low RAM"),
+    QUALITY("Quality"),
 }
 
 /** Everything the engine needs to know about a model before loading it. */

@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -23,6 +24,7 @@ import com.pocketllm.api.R
 import com.pocketllm.api.data.AppSettings
 import com.pocketllm.api.data.toServerConfig
 import com.pocketllm.api.server.ServerState
+import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.system.WakeLockStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,10 +45,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Responsibilities:
  *  - Promote to the foreground *immediately* on [ACTION_START] with an ongoing, M3-styled status
- *    notification (URL, loaded model, tok/s, WakeLock/Shizuku state, plus `서버 중지` and
- *    `RAM 정리` actions).
+ *    notification (URL, loaded model, tok/s, WakeLock/Shizuku state, plus the localized
+ *    "Stop Server" and "Free RAM" actions).
  *  - Acquire the extreme WakeLock set (CPU + optional low-latency Wi-Fi + mDNS multicast), apply
- *    the optional Shizuku Turbo boost, start `LlmApiServer` and advertise over mDNS.
+ *    the optional Shizuku boost, start `LlmApiServer` and advertise over mDNS.
  *  - Run a 5-second health monitor loop that adapts decode/prefill thread budgets, renews the
  *    WakeLock every 15 minutes and keeps the notification live.
  *  - On [ACTION_STOP] / [onDestroy], tear everything down in order and leave the foreground state.
@@ -89,6 +91,23 @@ class LlmServerForegroundService : Service() {
     // ---------------------------------------------------------------------------------------------
     // Lifecycle
     // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Applies the persisted in-app language on API 26–32 so every resource lookup performed by
+     * this service (notification channel, status lines, actions) uses the user's chosen locale.
+     */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
+    }
+
+    /**
+     * Resolves a localized string in the currently selected app language.
+     *
+     * The service outlives Activity recreation, so `localizedContext` is re-resolved on every call
+     * instead of being cached: the user can switch language while the server keeps running.
+     */
+    private fun lstr(@StringRes id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(this).getString(id, *args)
 
     override fun onCreate() {
         super.onCreate()
@@ -289,7 +308,11 @@ class LlmServerForegroundService : Service() {
     private suspend fun handleStartupFailure(t: Throwable) {
         val c = runCatching { app.container }.getOrNull()
         val message = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-        runCatching { notifySafely(buildNotification(statusOverride = "서버 시작 실패: $message")) }
+        runCatching {
+            notifySafely(
+                buildNotification(statusOverride = lstr(R.string.notification_start_failed, message)),
+            )
+        }
 
         if (c != null) {
             runCatching { withContext(Dispatchers.Default) { c.mdnsAdvertiser.stop() } }
@@ -406,11 +429,12 @@ class LlmServerForegroundService : Service() {
                 }
 
                 if (isRunning.get()) {
-                    val detail = buildString {
-                        append("RAM 정리 완료 (KV 캐시 해제")
-                        if (reclaimedMb > 0) append(" · ${reclaimedMb}MB 확보")
-                        append(")")
+                    val freedPart = if (reclaimedMb > 0) {
+                        lstr(R.string.notification_reclaim_freed_mb, reclaimedMb)
+                    } else {
+                        ""
                     }
+                    val detail = lstr(R.string.notification_reclaim_done, freedPart)
                     val notification = withContext(Dispatchers.Default) {
                         buildNotification(
                             settings = c.settingsRepository.settings.value,
@@ -538,30 +562,49 @@ class LlmServerForegroundService : Service() {
 
         val status = statusOverride ?: statusLabel(serverState, serverReady)
         val loadedModelId = c?.lifecycle?.loadedModel?.value?.descriptor?.id
-        val modelText = loadedModelId?.takeIf { it.isNotBlank() } ?: "로드된 모델 없음"
+        val modelText = loadedModelId?.takeIf { it.isNotBlank() }
+            ?: lstr(R.string.notification_model_none)
         val tokensPerSecond = c?.server?.logStore?.metrics?.value?.lastTokensPerSecond ?: 0.0
-        val wakeLock = if (c != null) describeWakeLock(c.wakeLockManager.status.value) else "꺼짐"
+        val wakeLock = if (c != null) {
+            describeWakeLock(c.wakeLockManager.status.value)
+        } else {
+            lstr(R.string.notification_wakelock_off)
+        }
 
         val bigText = buildString {
-            appendLine("상태: $status")
-            appendLine("주소: $url")
-            appendLine("모델: $modelText")
-            appendLine("속도: ${formatTokensPerSecond(tokensPerSecond)}")
-            appendLine("WakeLock: $wakeLock")
+            appendLine(lstr(R.string.notification_line_status, status))
+            appendLine(lstr(R.string.notification_line_address, url))
+            appendLine(lstr(R.string.notification_line_model, modelText))
+            appendLine(lstr(R.string.notification_line_speed, formatTokensPerSecond(tokensPerSecond)))
+            appendLine(lstr(R.string.notification_line_wakelock, wakeLock))
             if (settings.enableShizukuTurbo) {
                 val boosted = c?.shizukuManager?.state?.value?.boostApplied == true
-                appendLine("Shizuku Turbo: ${if (boosted) "부스트 활성" else "대기 / 미연결"}")
+                val shizukuText = lstr(
+                    if (boosted) {
+                        R.string.notification_shizuku_active
+                    } else {
+                        R.string.notification_shizuku_standby
+                    },
+                )
+                appendLine(lstr(R.string.notification_line_shizuku, shizukuText))
             }
             if (settings.enableStrongWakeLock) {
-                appendLine("전원 모드: ${if (settings.enableWifiLowLatencyLock) "Wi-Fi 저지연" else "CPU만 유지"}")
+                val powerText = lstr(
+                    if (settings.enableWifiLowLatencyLock) {
+                        R.string.notification_power_wifi_low_latency
+                    } else {
+                        R.string.notification_power_cpu_only
+                    },
+                )
+                appendLine(lstr(R.string.notification_line_power_mode, powerText))
             }
         }.trimEnd()
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_pocketllm)
             .setColor(NOTIFICATION_COLOR)
             .setColorized(true)
-            .setContentTitle(getString(R.string.app_name) + " API 서버")
+            .setContentTitle(lstr(R.string.notification_channel_name))
             .setContentText("$status · $url")
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setOngoing(true)
@@ -575,35 +618,44 @@ class LlmServerForegroundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentPendingIntent)
-            .addAction(0, getString(R.string.notification_action_stop), stopPendingIntent)
-            .addAction(0, getString(R.string.notification_action_reclaim), reclaimPendingIntent)
+            .addAction(0, lstr(R.string.notification_action_stop), stopPendingIntent)
+            .addAction(0, lstr(R.string.notification_action_reclaim), reclaimPendingIntent)
 
         return builder.build()
     }
 
     private fun statusLabel(serverState: ServerState?, serverReady: Boolean): String =
         when (serverState) {
-            is ServerState.Running -> "실행 중"
-            is ServerState.Error -> "오류: ${serverState.message}"
-            is ServerState.Starting -> "시작 중…"
-            else -> if (serverReady) "실행 중" else "시작 중…"
+            is ServerState.Running -> lstr(R.string.notification_status_running)
+            is ServerState.Error -> lstr(R.string.notification_status_error, serverState.message)
+            is ServerState.Starting -> lstr(R.string.notification_status_starting)
+            else -> if (serverReady) {
+                lstr(R.string.notification_status_running)
+            } else {
+                lstr(R.string.notification_status_starting)
+            }
         }
 
     private fun describeWakeLock(status: WakeLockStatus): String {
-        if (!status.cpuWakeLockHeld) return "꺼짐"
-        return buildString {
-            append("활성 (CPU")
-            if (status.wifiLockHeld) append(" + Wi-Fi 저지연")
-            if (status.multicastLockHeld) append(" + mDNS 멀티캐스트")
-            append(")")
+        if (!status.cpuWakeLockHeld) return lstr(R.string.notification_wakelock_off)
+        val wifiSuffix = if (status.wifiLockHeld) {
+            lstr(R.string.notification_wakelock_plus_wifi)
+        } else {
+            ""
         }
+        val mdnsSuffix = if (status.multicastLockHeld) {
+            lstr(R.string.notification_wakelock_plus_mdns)
+        } else {
+            ""
+        }
+        return lstr(R.string.notification_wakelock_active_cpu, wifiSuffix, mdnsSuffix)
     }
 
     private fun formatTokensPerSecond(tps: Double): String =
         if (tps.isFinite() && tps > 0.0) {
             String.format(Locale.US, "%.1f tok/s", tps)
         } else {
-            "0.0 tok/s (대기 중)"
+            lstr(R.string.notification_speed_idle)
         }
 
     private fun fallbackUrl(host: String, port: Int): String {
@@ -619,10 +671,10 @@ class LlmServerForegroundService : Service() {
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            getString(R.string.notification_channel_name),
+            lstr(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = getString(R.string.notification_channel_desc)
+            description = lstr(R.string.notification_channel_desc)
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
@@ -726,7 +778,7 @@ class LlmServerForegroundService : Service() {
         }
 
         /**
-         * Sends [ACTION_RECLAIM_RAM] to a running server. Useful for the UI's "RAM 정리" button;
+         * Sends [ACTION_RECLAIM_RAM] to a running server. Useful for the UI's "Free RAM" button;
          * the notification action does the same via [PendingIntent].
          */
         @JvmStatic

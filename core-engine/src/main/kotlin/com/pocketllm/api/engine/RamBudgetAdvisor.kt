@@ -186,12 +186,10 @@ object RamBudgetAdvisor {
         }
         val budgetMb = safeBudgetBytes / BYTES_PER_MB
 
-        return "RAM 예산이 부족합니다. 예상 소요 메모리는 약 ${totalMb}MB" +
-            "(모델 가중치 ${weightsMb}MB + KV 캐시 ${kvMb}MB + 런타임 오버헤드 ${overheadMb}MB)인데, " +
-            "사용 가능한 RAM은 약 ${availableMb}MB이고 안전 한도(80%)는 약 ${budgetMb}MB입니다. " +
-            "mmap을 사용하더라도 추론 부하가 걸리면 페이지 폴트로 실제 RSS가 모델 크기까지 증가해 " +
-            "OOM/스왑 스래싱이 발생할 수 있습니다. " +
-            "컨텍스트 길이를 줄이거나 KV 캐시를 Q4_0으로 낮추거나, 더 작은 양자화 모델을 사용하세요."
+        return "Insufficient RAM budget: estimated ${totalMb}MB " +
+            "(weights ${weightsMb}MB + KV cache ${kvMb}MB + runtime ${overheadMb}MB), " +
+            "while available RAM is ~${availableMb}MB (80% safe budget ~${budgetMb}MB). " +
+            "Lower context length, switch KV cache to Q4_0, or use a smaller quantization."
     }
 
     private fun saturatingAdd(a: Long, b: Long): Long {

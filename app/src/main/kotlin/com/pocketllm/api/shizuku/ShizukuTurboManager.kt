@@ -7,7 +7,10 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
+import androidx.annotation.StringRes
 import com.pocketllm.api.BuildConfig
+import com.pocketllm.api.R
+import com.pocketllm.api.system.AppLocaleManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,7 +59,7 @@ data class ShizukuTurboState(
     val boostApplied: Boolean = false,
     val fixedPerfActive: Boolean = false,
     val lastReclaimedMb: Int = 0,
-    val lastActionSummary: String = "Shizuku 미연결 (선택 기능)",
+    val lastActionSummary: String = "",
     val deepTelemetry: String = "",
 )
 
@@ -75,7 +78,9 @@ class ShizukuTurboManager(context: Context) {
 
     private val appContext: Context = context.applicationContext ?: context
 
-    private val _state = MutableStateFlow(ShizukuTurboState())
+    private val _state = MutableStateFlow(
+        ShizukuTurboState(lastActionSummary = lstr(R.string.shizuku_summary_disconnected)),
+    )
 
     /** Observable Shizuku Turbo state. Thread-safe; collect from UI or the foreground service. */
     val state: StateFlow<ShizukuTurboState> = _state.asStateFlow()
@@ -123,7 +128,9 @@ class ShizukuTurboManager(context: Context) {
             if (requestCode == PERMISSION_REQUEST_CODE) {
                 refreshAvailability()
                 if (grantResult != PackageManager.PERMISSION_GRANTED) {
-                    _state.update { it.copy(lastActionSummary = "Shizuku 권한이 거부되었습니다") }
+                    _state.update {
+                        it.copy(lastActionSummary = lstr(R.string.shizuku_summary_permission_denied))
+                    }
                 }
             }
         }
@@ -240,8 +247,9 @@ class ShizukuTurboManager(context: Context) {
                     val connectionLost =
                         current.isBound || current.boostApplied || current.fixedPerfActive
                     val unavailableMessage = when (availability) {
-                        ShizukuAvailability.SERVICE_NOT_RUNNING -> "Shizuku 서비스가 실행 중이 아닙니다"
-                        else -> "Shizuku 미연결 (선택 기능)"
+                        ShizukuAvailability.SERVICE_NOT_RUNNING ->
+                            lstr(R.string.shizuku_summary_service_stopped)
+                        else -> lstr(R.string.shizuku_summary_disconnected)
                     }
                     current.copy(
                         availability = availability,
@@ -276,10 +284,11 @@ class ShizukuTurboManager(context: Context) {
                     lastActionSummary = when {
                         current.availability == availability -> current.lastActionSummary
                         availability == ShizukuAvailability.PERMISSION_REQUIRED ->
-                            "Shizuku 권한이 필요합니다"
+                            lstr(R.string.shizuku_summary_permission_needed)
                         availability == ShizukuAvailability.BOOST_ACTIVE ->
-                            "Shizuku 터보 부스트 활성화됨"
-                        availability == ShizukuAvailability.READY -> "Shizuku 연결됨"
+                            lstr(R.string.shizuku_summary_boost_active)
+                        availability == ShizukuAvailability.READY ->
+                            lstr(R.string.shizuku_summary_connected)
                         else -> current.lastActionSummary
                     },
                 )
@@ -290,7 +299,8 @@ class ShizukuTurboManager(context: Context) {
                 it.copy(
                     availability = ShizukuAvailability.ERROR,
                     isBound = service != null,
-                    lastActionSummary = "Shizuku 상태 확인 실패: ${safeMessage(t)}",
+                    lastActionSummary =
+                        lstr(R.string.shizuku_summary_check_failed, safeMessage(t)),
                 )
             }
         }
@@ -316,7 +326,7 @@ class ShizukuTurboManager(context: Context) {
             _state.update {
                 it.copy(
                     availability = ShizukuAvailability.ERROR,
-                    lastActionSummary = "Shizuku 권한 요청 실패: ${safeMessage(t)}",
+                    lastActionSummary = lstr(R.string.shizuku_summary_perm_failed, safeMessage(t)),
                 )
             }
         }
@@ -364,7 +374,7 @@ class ShizukuTurboManager(context: Context) {
                     it.copy(
                         availability = ShizukuAvailability.ERROR,
                         boostApplied = false,
-                        lastActionSummary = "Shizuku 부스트 응답을 해석할 수 없습니다",
+                        lastActionSummary = lstr(R.string.shizuku_summary_parse_error),
                     )
                 }
                 return@withContext false
@@ -385,13 +395,17 @@ class ShizukuTurboManager(context: Context) {
                 val boostNow = ok || current.boostApplied
                 val summary = when {
                     ok && fixedActive && enableFixedPerf ->
-                        "Shizuku 터보 부스트 활성화 (고정 성능 모드 포함)"
+                        lstr(R.string.shizuku_summary_boost_fixed_perf)
                     ok && fixedActive && !enableFixedPerf ->
-                        "Shizuku 부스트 활성화 (고정 성능 모드 해제 실패)"
-                    ok -> "Shizuku 터보 부스트 활성화"
-                    error.isNotBlank() -> "Shizuku 부스트 실패: $error"
-                    failedSteps.isNotEmpty() -> "Shizuku 부스트 일부 단계 실패: $failedSteps"
-                    else -> "Shizuku 부스트 일부 단계 실패"
+                        lstr(R.string.shizuku_summary_boost_fixed_perf_failed)
+                    ok -> lstr(R.string.shizuku_summary_boost_active)
+                    error.isNotBlank() -> lstr(R.string.shizuku_summary_boost_failed, error)
+                    failedSteps.isNotEmpty() ->
+                        lstr(R.string.shizuku_summary_boost_partial_failed, failedSteps)
+                    else -> lstr(
+                        R.string.shizuku_summary_boost_failed,
+                        lstr(R.string.error_unknown),
+                    )
                 }
                 current.copy(
                     availability = if (boostNow) {
@@ -428,7 +442,7 @@ class ShizukuTurboManager(context: Context) {
                     _state.update {
                         it.copy(
                             availability = ShizukuAvailability.ERROR,
-                            lastActionSummary = "Shizuku 부스트 해제 응답을 해석할 수 없습니다",
+                            lastActionSummary = lstr(R.string.shizuku_summary_parse_error),
                         )
                     }
                     return@withContext
@@ -447,10 +461,11 @@ class ShizukuTurboManager(context: Context) {
                         boostApplied = false,
                         fixedPerfActive = fixedStillActive,
                         lastActionSummary = when {
-                            error.isNotBlank() -> "Shizuku 부스트 해제 실패: $error"
+                            error.isNotBlank() ->
+                                lstr(R.string.shizuku_summary_release_failed, error)
                             releaseOk && !fixedStillActive ->
-                                "Shizuku 부스트 해제 완료 (전원 모드 복원)"
-                            else -> "Shizuku 부스트 해제됨, 고정 성능 모드 복원 실패"
+                                lstr(R.string.shizuku_summary_released)
+                            else -> lstr(R.string.shizuku_summary_released_perf_warn)
                         },
                     )
                 }
@@ -484,9 +499,9 @@ class ShizukuTurboManager(context: Context) {
                     isBound = true,
                     lastReclaimedMb = mb,
                     lastActionSummary = if (reclaimedKb > 0L) {
-                        "백그라운드 RAM ${mb}MB 회수 (가용 ${afterKb / 1024L}MB)"
+                        lstr(R.string.shizuku_summary_reclaimed, mb, (afterKb / 1024L).toInt())
                     } else {
-                        "회수 가능한 백그라운드 RAM 없음 (가용 ${afterKb / 1024L}MB)"
+                        lstr(R.string.shizuku_summary_reclaim_none, (afterKb / 1024L).toInt())
                     },
                 )
             }
@@ -502,7 +517,7 @@ class ShizukuTurboManager(context: Context) {
     suspend fun optimizeOwnProcess(bigCoreMask: Long) {
         if (bigCoreMask <= 0L) {
             _state.update {
-                it.copy(lastActionSummary = "Shizuku 프로세스 최적화 건너뜀: 유효하지 않은 CPU 마스크")
+                it.copy(lastActionSummary = lstr(R.string.shizuku_summary_proc_skip))
             }
             return
         }
@@ -521,7 +536,7 @@ class ShizukuTurboManager(context: Context) {
                 val json = parseJson(raw)
                 if (json == null) {
                     _state.update {
-                        it.copy(lastActionSummary = "Shizuku 프로세스 최적화 응답을 해석할 수 없습니다")
+                        it.copy(lastActionSummary = lstr(R.string.shizuku_summary_parse_error))
                     }
                     return@withContext
                 }
@@ -531,15 +546,23 @@ class ShizukuTurboManager(context: Context) {
                     ?.optString("status", "failed")
                     ?: "failed"
                 val affinityText = when (affinityStatus) {
-                    "applied" -> "적용"
-                    "unsupported" -> "미지원"
-                    else -> "실패"
+                    "applied" -> lstr(R.string.shizuku_state_applied)
+                    "unsupported" -> lstr(R.string.shizuku_state_unsupported)
+                    else -> lstr(R.string.shizuku_state_failed)
+                }
+                val reniceText = if (reniceOk) {
+                    lstr(R.string.shizuku_state_applied)
+                } else {
+                    lstr(R.string.shizuku_state_not_applied)
                 }
                 _state.update {
                     it.copy(
                         isBound = true,
-                        lastActionSummary =
-                            "프로세스 스케줄링 최적화: nice ${if (reniceOk) "적용" else "미적용"}, CPU 선호도 $affinityText",
+                        lastActionSummary = lstr(
+                            R.string.shizuku_summary_proc_result,
+                            reniceText,
+                            affinityText,
+                        ),
                     )
                 }
             }
@@ -561,7 +584,7 @@ class ShizukuTurboManager(context: Context) {
             val json = parseJson(raw)
             if (json == null) {
                 _state.update {
-                    it.copy(lastActionSummary = "Shizuku 텔레메트리 응답을 해석할 수 없습니다")
+                    it.copy(lastActionSummary = lstr(R.string.shizuku_summary_parse_error))
                 }
                 return@withContext _state.value.deepTelemetry
             }
@@ -694,14 +717,14 @@ class ShizukuTurboManager(context: Context) {
                     isBound = false,
                     boostApplied = false,
                     fixedPerfActive = false,
-                    lastActionSummary = "Shizuku 사용자 서비스에 연결할 수 없습니다",
+                    lastActionSummary = lstr(R.string.shizuku_summary_rebind_failed),
                 )
                 ShizukuAvailability.PERMISSION_REQUIRED ->
-                    current.copy(lastActionSummary = "Shizuku 권한이 필요합니다")
+                    current.copy(lastActionSummary = lstr(R.string.shizuku_summary_permission_needed))
                 ShizukuAvailability.SERVICE_NOT_RUNNING ->
-                    current.copy(lastActionSummary = "Shizuku 서비스가 실행 중이 아닙니다")
+                    current.copy(lastActionSummary = lstr(R.string.shizuku_summary_service_stopped))
                 ShizukuAvailability.NOT_INSTALLED ->
-                    current.copy(lastActionSummary = "Shizuku 미연결 (선택 기능)")
+                    current.copy(lastActionSummary = lstr(R.string.shizuku_summary_disconnected))
                 ShizukuAvailability.ERROR -> current
             }
         }
@@ -710,6 +733,14 @@ class ShizukuTurboManager(context: Context) {
     // ---------------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Resolves a localized summary string in the currently selected app language.
+     *
+     * Resolved per call (not cached) so a language switch is reflected in the next state update.
+     */
+    private fun lstr(@StringRes id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(appContext).getString(id, *args)
 
     private fun isShizukuManagerInstalled(): Boolean {
         for (packageName in SHIZUKU_MANAGER_PACKAGES) {

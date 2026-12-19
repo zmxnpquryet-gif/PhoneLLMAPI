@@ -3,13 +3,14 @@ package com.pocketllm.api.data
 /**
  * How a catalog model fits on a phone, used to group the model picker.
  *
- * @property labelKo short Korean label shown in the UI.
+ * @property labelKo Legacy property name kept for source compatibility. It now holds a neutral
+ * English fallback label; the UI renders localized labels via `R.string.models_tier_*`.
  */
 enum class ModelTier(val labelKo: String) {
-    ULTRA_LIGHT("초경량"),
-    SWEET_SPOT("추천"),
-    FLAGSHIP("플래그십"),
-    EMBEDDING("임베딩"),
+    ULTRA_LIGHT("Ultra-Light"),
+    SWEET_SPOT("Recommended"),
+    FLAGSHIP("Flagship"),
+    EMBEDDING("Embedding"),
 }
 
 /**
@@ -18,6 +19,10 @@ enum class ModelTier(val labelKo: String) {
  * Every entry points to a live, verified Hugging Face `resolve/main` GGUF artifact
  * whose architecture is natively supported by upstream `llama.cpp` master (`1.2.0-dev` /
  * `ggml 1.3.0`).
+ *
+ * @property descriptionKo Legacy property name kept for backwards compatibility (custom URL
+ * models and tests). It now holds a clean English fallback description; the UI renders localized
+ * text from `R.string.catalog_desc_*`.
  */
 data class CatalogModel(
     val ollamaTag: String,
@@ -71,7 +76,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.FLAGSHIP,
-        descriptionKo = "8~12GB 스마트폰 올라운더 1티어. Unsloth Dynamic 2.0 양자화, 262K 컨텍스트·Thinking·한국어 최상급.",
+        descriptionKo = "Balanced 4B all-rounder for 8–12 GB phones. Unsloth Dynamic 2.0 quantization with 262K context, Thinking, and strong multilingual quality.",
     )
 
     private val GEMMA4_E2B = CatalogModel(
@@ -89,7 +94,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.FLAGSHIP,
-        descriptionKo = "구글 2026 온디바이스 전용 Gemma 4 E2B. 네이티브 system 역할, 128K 컨텍스트, Thinking·도구 호출 지원.",
+        descriptionKo = "Google on-device Gemma 4 E2B. Native system role, 128K context, Thinking, and tool-calling support.",
     )
 
     private val GEMMA4_E4B = CatalogModel(
@@ -107,7 +112,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.FLAGSHIP,
-        descriptionKo = "12GB+ 플래그십 폰용 구글 Gemma 4 E4B. 고난도 추론·코딩·다국어 품질이 모바일 최상위권.",
+        descriptionKo = "Google Gemma 4 E4B for 12 GB+ phones. Strong reasoning, coding, and multilingual performance on device.",
     )
 
     private val QWEN35_9B = CatalogModel(
@@ -125,7 +130,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.FLAGSHIP,
-        descriptionKo = "16GB RAM 플래그십 스마트폰 끝판왕. Q4_0 KV 캐시 + Shizuku RAM 정리와 함께 사용 권장.",
+        descriptionKo = "High-capacity 9B model for 16 GB RAM devices. Recommended with Q4_0 KV cache and background RAM cleanup.",
     )
 
     // -------------------------------------------------------------------------
@@ -147,7 +152,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "1.3GB대 최강 데일리 모델. 빠른 생성 속도와 Thinking·한국어 성능을 균형 있게 확보.",
+        descriptionKo = "Fast 1.3 GB daily driver balancing generation speed, Thinking, and broad multilingual quality.",
     )
 
     private val LFM3_17B = CatalogModel(
@@ -165,7 +170,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "Liquid AI 2026 하이브리드 아키텍처. 모바일 CPU tok/s 압도적 최상위권 + 262K 컨텍스트.",
+        descriptionKo = "Liquid AI hybrid architecture delivering high mobile CPU tok/s with 262K context support.",
     )
 
     private val MINISTRAL3_3B = CatalogModel(
@@ -186,7 +191,7 @@ object ModelCatalog {
         supportsThinking = false,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "Mistral 엣지 전용 Ministral 3 3B (Apache 2.0). 256K 컨텍스트와 JSON·도구 호출 안정성 우수.",
+        descriptionKo = "Mistral edge-focused 3B model (Apache 2.0) with 256K context and reliable JSON / tool output.",
     )
 
     private val GRANITE42_3B = CatalogModel(
@@ -204,7 +209,7 @@ object ModelCatalog {
         supportsThinking = false,
         isEmbeddingModel = false,
         tier = ModelTier.SWEET_SPOT,
-        descriptionKo = "IBM 2026.08 하이브리드 Mamba2 3B SLM. 긴 컨텍스트에서도 KV 메모리 증가가 극도로 낮음.",
+        descriptionKo = "IBM hybrid Mamba2 3B SLM keeping KV cache growth minimal even at long context lengths.",
     )
 
     // -------------------------------------------------------------------------
@@ -226,7 +231,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.ULTRA_LIGHT,
-        descriptionKo = "LG AI 연구원 공식 한국어 특화 하이브리드 추론 모델. 800MB급에서 최강 한국어 자연스러움.",
+        descriptionKo = "LG AI Research compact 1.2B hybrid reasoning model with standout Korean and English fluency at ~800 MB.",
     )
 
     private val QWEN35_08B = CatalogModel(
@@ -244,7 +249,7 @@ object ModelCatalog {
         supportsThinking = true,
         isEmbeddingModel = false,
         tier = ModelTier.ULTRA_LIGHT,
-        descriptionKo = "550MB 초경량 Qwen3.5. 저사양 기기·초저지연 API 테스트용으로도 Thinking과 다국어 지원.",
+        descriptionKo = "Compact 550 MB Qwen3.5 for low-RAM devices and low-latency API testing, with Thinking and multilingual support.",
     )
 
     // -------------------------------------------------------------------------
@@ -266,7 +271,7 @@ object ModelCatalog {
         supportsThinking = false,
         isEmbeddingModel = true,
         tier = ModelTier.EMBEDDING,
-        descriptionKo = "구글 2026 차세대 초경량 다국어 임베딩 (Q8_0). 300MB로 빠른 온디바이스 RAG 벡터 생성.",
+        descriptionKo = "Google compact multilingual embedding model (Q8_0, ~300 MB) for fast on-device RAG vectors.",
     )
 
     private val QWEN3_EMBEDDING_06B = CatalogModel(
@@ -284,7 +289,7 @@ object ModelCatalog {
         supportsThinking = false,
         isEmbeddingModel = true,
         tier = ModelTier.EMBEDDING,
-        descriptionKo = "한국어 포함 100+ 언어 MTEB 최상위권 임베딩 (Q8_0, 32K 컨텍스트). 고품질 RAG용.",
+        descriptionKo = "High-accuracy 100+ language embedding model (Q8_0, 32K context) for multilingual RAG pipelines.",
     )
 
     /** Every catalog entry, ordered by real-world 2026 mobile appeal. */

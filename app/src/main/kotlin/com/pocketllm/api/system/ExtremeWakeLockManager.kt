@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
+import com.pocketllm.api.R
+import com.pocketllm.api.system.AppLocaleManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +32,8 @@ import kotlinx.coroutines.launch
  * @property acquireCount total number of successful lock-stack assertions, including
  *   explicit [ExtremeWakeLockManager.acquire] calls and watchdog renewals.
  * @property lastRenewedEpochMs wall-clock time of the last successful assertion, or `0`.
- * @property wifiLockModeLabel active Wi-Fi lock mode, or `"미활성"` when the lock is off.
+ * @property wifiLockModeLabel active Wi-Fi lock mode, or the localized "Inactive" label when the
+ *   lock is off.
  */
 data class WakeLockStatus(
     val cpuWakeLockHeld: Boolean = false,
@@ -39,7 +42,7 @@ data class WakeLockStatus(
     val batteryOptimizationIgnored: Boolean = false,
     val acquireCount: Long = 0L,
     val lastRenewedEpochMs: Long = 0L,
-    val wifiLockModeLabel: String = "미활성",
+    val wifiLockModeLabel: String = "Inactive",
 )
 
 /**
@@ -74,6 +77,10 @@ class ExtremeWakeLockManager(context: Context) {
     private val wifiManager: WifiManager? = runCatching {
         appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     }.getOrNull()
+
+    /** Localized placeholder shown while the Wi-Fi lock is not held (resolved per call). */
+    private fun wifiLockInactiveLabel(): String =
+        AppLocaleManager.localizedContext(appContext).getString(R.string.wifi_lock_inactive)
 
     private val _status = MutableStateFlow(
         WakeLockStatus(batteryOptimizationIgnored = isIgnoringBatteryOptimizations()),
@@ -129,7 +136,7 @@ class ExtremeWakeLockManager(context: Context) {
                 batteryOptimizationIgnored = isIgnoringBatteryOptimizations(),
                 acquireCount = previous.acquireCount + if (cpuHeld) 1L else 0L,
                 lastRenewedEpochMs = System.currentTimeMillis(),
-                wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else WIFI_LABEL_INACTIVE,
+                wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else wifiLockInactiveLabel(),
             )
             ensureWatchdogLocked()
         }
@@ -156,7 +163,7 @@ class ExtremeWakeLockManager(context: Context) {
                 batteryOptimizationIgnored = isIgnoringBatteryOptimizations(),
                 acquireCount = previous.acquireCount + if (cpuHeld) 1L else 0L,
                 lastRenewedEpochMs = System.currentTimeMillis(),
-                wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else WIFI_LABEL_INACTIVE,
+                wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else wifiLockInactiveLabel(),
             )
         }
     }
@@ -178,7 +185,7 @@ class ExtremeWakeLockManager(context: Context) {
                 wifiLockHeld = false,
                 multicastLockHeld = false,
                 batteryOptimizationIgnored = isIgnoringBatteryOptimizations(),
-                wifiLockModeLabel = WIFI_LABEL_INACTIVE,
+                wifiLockModeLabel = wifiLockInactiveLabel(),
             )
         }
     }
@@ -207,7 +214,7 @@ class ExtremeWakeLockManager(context: Context) {
             wifiLockHeld = wifiHeld,
             multicastLockHeld = multicastHeld,
             batteryOptimizationIgnored = isIgnoringBatteryOptimizations(),
-            wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else WIFI_LABEL_INACTIVE,
+            wifiLockModeLabel = if (wifiHeld) wifiLockModeLabel() else wifiLockInactiveLabel(),
         )
         _status.value = updated
         updated
@@ -341,10 +348,9 @@ class ExtremeWakeLockManager(context: Context) {
 
     private companion object {
         const val TAG = "PocketLLM.WakeLock"
-        const val CPU_LOCK_TAG = "PocketLLM:ExtremeServerCpuLock"
-        const val WIFI_LOCK_TAG = "PocketLLM:ExtremeServerWifiLock"
+        const val CPU_LOCK_TAG = "PocketLLM:ServerCpuLock"
+        const val WIFI_LOCK_TAG = "PocketLLM:ServerWifiLock"
         const val MULTICAST_LOCK_TAG = "PocketLLM:MdnsMulticastLock"
-        const val WIFI_LABEL_INACTIVE = "미활성"
         const val WATCHDOG_INTERVAL_MS = 15L * 60L * 1000L
     }
 }

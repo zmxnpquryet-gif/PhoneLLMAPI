@@ -39,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketllm.api.R
 import com.pocketllm.api.server.ApiRequestLog
 import com.pocketllm.api.ui.PocketLlmUiState
 import com.pocketllm.api.ui.components.ExpressiveSectionHeader
@@ -58,7 +60,13 @@ fun LogsScreen(
     onClearLogs: () -> Unit,
 ) {
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
-    val filters = listOf("전체", "Ollama (/api)", "OpenAI (/v1)", "스트리밍", "오류")
+    val filters = listOf(
+        stringResource(R.string.logs_filter_all),
+        stringResource(R.string.logs_filter_ollama),
+        stringResource(R.string.logs_filter_openai),
+        stringResource(R.string.logs_filter_streaming),
+        stringResource(R.string.logs_filter_errors),
+    )
 
     val filtered = state.requestLogs.filter { entry ->
         when (filterIndex) {
@@ -87,8 +95,13 @@ fun LogsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ExpressiveSectionHeader(
-                        title = "API 요청 실시간 모니터",
-                        subtitle = "활성 ${state.schedulerSnapshot.activeCount} · 대기열 ${state.schedulerSnapshot.queuedCount} · 거절 ${state.schedulerSnapshot.totalRejected}",
+                        title = stringResource(R.string.logs_title),
+                        subtitle = stringResource(
+                            R.string.logs_subtitle,
+                            state.schedulerSnapshot.activeCount,
+                            state.schedulerSnapshot.queuedCount,
+                            state.schedulerSnapshot.totalRejected,
+                        ),
                         trailing = {
                             FilledTonalButton(
                                 onClick = onClearLogs,
@@ -96,7 +109,7 @@ fun LogsScreen(
                                 shape = CircleShape,
                             ) {
                                 Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(" 지우기")
+                                Text(" ${stringResource(R.string.action_clear)}")
                             }
                         },
                     )
@@ -106,22 +119,22 @@ fun LogsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatMiniBox(
-                            label = "총 요청",
+                            label = stringResource(R.string.logs_stat_total),
                             value = "${state.serverMetrics.totalRequests}",
                             modifier = Modifier.weight(1f),
                         )
                         StatMiniBox(
-                            label = "생성 토큰",
+                            label = stringResource(R.string.logs_stat_tokens),
                             value = "${state.serverMetrics.totalCompletionTokens}",
                             modifier = Modifier.weight(1f),
                         )
                         StatMiniBox(
-                            label = "KV 절감",
+                            label = stringResource(R.string.logs_stat_kv_reused),
                             value = "${state.serverMetrics.totalKvReusedTokens}",
                             modifier = Modifier.weight(1f),
                         )
                         StatMiniBox(
-                            label = "최고 tok/s",
+                            label = stringResource(R.string.logs_stat_peak),
                             value = String.format(Locale.US, "%.1f", state.serverMetrics.peakTokensPerSecond),
                             modifier = Modifier.weight(1f),
                         )
@@ -178,12 +191,12 @@ fun LogsScreen(
                             )
                         }
                         Text(
-                            text = "기록된 API 요청이 없습니다",
+                            text = stringResource(R.string.logs_empty_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "외부 Ollama / OpenAI 클라이언트 또는 테스트 탭에서 요청을 보내면 지연 시간, 토큰 수, tok/s, KV 재사용량이 실시간 표시됩니다.",
+                            text = stringResource(R.string.logs_empty_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -301,7 +314,7 @@ private fun RequestLogCard(entry: ApiRequestLog) {
                     LogPill(String.format(Locale.US, "%.1f tok/s", entry.tokensPerSecond))
                 }
                 if (entry.kvReusedTokens > 0) {
-                    LogPill("KV 재사용 ${entry.kvReusedTokens}")
+                    LogPill(stringResource(R.string.logs_pill_kv_reused, entry.kvReusedTokens))
                 }
                 if (entry.isStreaming) {
                     LogPill("STREAM")

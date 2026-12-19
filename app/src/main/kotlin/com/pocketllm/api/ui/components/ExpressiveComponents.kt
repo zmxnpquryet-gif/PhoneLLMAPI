@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pocketllm.api.R
 import com.pocketllm.api.system.QrMatrix
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import com.pocketllm.api.ui.theme.PocketMetricStyle
@@ -170,13 +172,14 @@ fun ExpressiveStatusBadge(
     } else {
         0.55f
     }
+    val stateDesc = stringResource(if (isActive) R.string.state_active else R.string.state_inactive)
 
     Row(
         modifier = modifier
             .clip(badgeShape)
             .background(containerColor)
             .border(BorderStroke(1.dp, outlineColor), badgeShape)
-            .semantics { stateDescription = if (isActive) "활성" else "비활성" }
+            .semantics { stateDescription = stateDesc }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -276,9 +279,9 @@ fun ExpressiveMetricTile(
                 maxLines = 1,
                 softWrap = false,
                 autoSize = TextAutoSize.StepBased(
-                    minFontSize = 13.sp,
-                    maxFontSize = 20.sp,
-                    stepSize = 1.sp,
+                    minFontSize = 11.sp,
+                    maxFontSize = 22.sp,
+                    stepSize = 0.5.sp,
                 ),
                 overflow = TextOverflow.Ellipsis,
             )
@@ -405,6 +408,7 @@ fun QrCodeCanvas(
     matrix: QrMatrix,
     modifier: Modifier = Modifier,
 ) {
+    val qrCd = stringResource(R.string.cd_qr_code)
     Surface(
         modifier = modifier.aspectRatio(1f),
         shape = MaterialTheme.shapes.large,
@@ -417,7 +421,7 @@ fun QrCodeCanvas(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(10.dp)
-                .semantics { contentDescription = "QR 코드" },
+                .semantics { contentDescription = qrCd },
         ) {
             drawRect(color = QrPalette.Paper, size = size)
 
@@ -603,7 +607,7 @@ fun CopyableSnippetCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (isCopied) "복사됨" else "복사",
+                                text = stringResource(if (isCopied) R.string.action_copied else R.string.action_copy),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                             )

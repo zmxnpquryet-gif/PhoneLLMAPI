@@ -65,9 +65,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketllm.api.R
 import com.pocketllm.api.server.ServerState
 import com.pocketllm.api.shizuku.ShizukuAvailability
 import com.pocketllm.api.system.ClientSnippetGenerator
@@ -140,7 +142,7 @@ fun DashboardScreen(
             shape = MaterialTheme.shapes.large,
             title = {
                 Text(
-                    text = "LAN 빠른 연결 QR",
+                    text = stringResource(R.string.dashboard_qr_title),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -160,7 +162,7 @@ fun DashboardScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "같은 Wi-Fi의 PC/클라이언트에서 Ollama 호스트 또는 OpenAI Base URL(${baseUrl}/v1)로 연결하세요.",
+                        text = stringResource(R.string.dashboard_qr_desc, baseUrl),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -168,12 +170,12 @@ fun DashboardScreen(
             },
             confirmButton = {
                 FilledTonalButton(onClick = { onCopyText(baseUrl) }) {
-                    Text("URL 복사")
+                    Text(stringResource(R.string.dashboard_copy_url))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showQrDialog = false }) {
-                    Text("닫기")
+                    Text(stringResource(R.string.action_close))
                 }
             },
         )
@@ -200,7 +202,7 @@ fun DashboardScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "llama.cpp · Ollama API 스마트폰 서버",
+                        text = stringResource(R.string.app_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -210,10 +212,10 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 ExpressiveStatusBadge(
                     label = when (state.serverState) {
-                        is ServerState.Running -> "LIVE · :${state.serverState.port}"
-                        is ServerState.Starting -> "시작 중"
-                        is ServerState.Error -> "오류"
-                        is ServerState.Stopped -> "대기 중"
+                        is ServerState.Running -> stringResource(R.string.dashboard_badge_live, state.serverState.port)
+                        is ServerState.Starting -> stringResource(R.string.dashboard_badge_starting)
+                        is ServerState.Error -> stringResource(R.string.dashboard_badge_error)
+                        is ServerState.Stopped -> stringResource(R.string.dashboard_badge_stopped)
                     },
                     isActive = isRunning,
                     activeColor = PocketColors.Emerald,
@@ -276,10 +278,10 @@ fun DashboardScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when (val s = state.serverState) {
-                                    is ServerState.Running -> "로컬 LLM API 가동 중"
-                                    is ServerState.Starting -> "서버 바인딩 중..."
-                                    is ServerState.Error -> "서버 시작 오류"
-                                    is ServerState.Stopped -> "스마트폰 API 서버 대기"
+                                    is ServerState.Running -> stringResource(R.string.dashboard_hero_running)
+                                    is ServerState.Starting -> stringResource(R.string.dashboard_hero_starting)
+                                    is ServerState.Error -> stringResource(R.string.dashboard_hero_error)
+                                    is ServerState.Stopped -> stringResource(R.string.dashboard_hero_stopped)
                                 },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
@@ -309,8 +311,8 @@ fun DashboardScreen(
                         if (state.settings.allowOpenAiCompat) MiniPill("OpenAI /v1/*")
                         if (state.mdnsActive) MiniPill("mDNS _ollama._tcp")
                         if (state.wakeLockStatus.cpuWakeLockHeld) MiniPill("CPU WakeLock")
-                        if (state.wakeLockStatus.wifiLockHeld) MiniPill("Wi-Fi 저지연")
-                        if (state.settings.requireAuth) MiniPill("Bearer 인증")
+                        if (state.wakeLockStatus.wifiLockHeld) MiniPill(stringResource(R.string.dashboard_pill_wifi_low_latency))
+                        if (state.settings.requireAuth) MiniPill(stringResource(R.string.dashboard_pill_bearer_auth))
                     }
 
                     // Primary Start/Stop + Copy + QR controls
@@ -340,7 +342,9 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isRunning) "서버 중지" else "API 서버 시작",
+                                text = stringResource(
+                                    if (isRunning) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server,
+                                ),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -350,14 +354,14 @@ fun DashboardScreen(
                             onClick = { onCopyText(baseUrl) },
                             modifier = Modifier.size(54.dp),
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "URL 복사")
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.cd_copy_url))
                         }
 
                         FilledTonalIconButton(
                             onClick = { showQrDialog = true },
                             modifier = Modifier.size(54.dp),
                         ) {
-                            Icon(Icons.Rounded.QrCode2, contentDescription = "QR 코드")
+                            Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.cd_qr_code))
                         }
                     }
                 }
@@ -385,12 +389,12 @@ fun DashboardScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Doze 배터리 최적화 예외 권장",
+                                text = stringResource(R.string.dashboard_doze_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "화면이 꺼진 상태에서도 강력한 WakeLock과 API 응답을 유지하려면 배터리 최적화에서 제외하세요.",
+                                text = stringResource(R.string.dashboard_doze_desc),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -398,7 +402,7 @@ fun DashboardScreen(
                             onClick = onRequestBatteryExempt,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         ) {
-                            Text("허용", maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.action_allow), maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -417,20 +421,25 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ExpressiveSectionHeader(
-                        title = "활성 추론 모델",
+                        title = stringResource(R.string.dashboard_active_model_title),
                         subtitle = loadedRealModel?.let {
-                            "로드됨 · KV ${it.config.kvCacheType.name} · ${if (it.config.flashAttention) "FA ON" else "FA OFF"} · 캐시 ${it.kvCacheTokens} tok"
+                            stringResource(
+                                R.string.dashboard_active_model_loaded,
+                                it.config.kvCacheType.name,
+                                if (it.config.flashAttention) "FA ON" else "FA OFF",
+                                it.kvCacheTokens,
+                            )
                         } ?: if (selectedRealModelId != null) {
-                            "요청 시 자동 로드 (선택: $selectedRealModelId)"
+                            stringResource(R.string.dashboard_active_model_autoload, selectedRealModelId)
                         } else {
-                            "설치된 GGUF 모델 없음 · [모델] 탭에서 다운로드하세요"
+                            stringResource(R.string.dashboard_active_model_none)
                         },
                         trailing = {
                             if (state.loadedModel != null) {
                                 TextButton(onClick = onClearKv) {
                                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("KV 비우기", maxLines = 1, softWrap = false)
+                                    Text(stringResource(R.string.dashboard_btn_clear_kv), maxLines = 1, softWrap = false)
                                 }
                             }
                         },
@@ -439,7 +448,7 @@ fun DashboardScreen(
                     AnimatedVisibility(visible = state.isModelLoading) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "모델 가중치 mmap 및 KV 캐시 초기화 중...",
+                                text = stringResource(R.string.dashboard_model_loading),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -458,7 +467,7 @@ fun DashboardScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "아직 다운로드된 GGUF LLM 모델이 없습니다. [모델] 탭에서 Qwen3.5·Gemma 4 등을 내려받거나 기기 내 .gguf 파일을 가져오세요.",
+                                    text = stringResource(R.string.dashboard_no_models_guide),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -468,7 +477,7 @@ fun DashboardScreen(
                                 ) {
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("모델 다운로드하러 가기", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.dashboard_btn_go_models), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -502,8 +511,12 @@ fun DashboardScreen(
         // 5. Extreme Telemetry Bento 2x2 Grid
         item {
             ExpressiveSectionHeader(
-                title = "실시간 극한 최적화 지표",
-                subtitle = "SoC: ${state.cpuTopology.socName} · ${state.nativeBackendInfo}",
+                title = stringResource(R.string.dashboard_telemetry_title),
+                subtitle = stringResource(
+                    R.string.dashboard_telemetry_subtitle,
+                    state.cpuTopology.socName,
+                    state.nativeBackendInfo,
+                ),
             )
         }
 
@@ -520,11 +533,10 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ExpressiveMetricTile(
-                        title = "생성 속도",
+                        title = stringResource(R.string.dashboard_metric_speed_title),
                         value = String.format(Locale.US, "%.1f tok/s", state.serverMetrics.lastTokensPerSecond),
-                        subtitle = String.format(
-                            Locale.US,
-                            "최고 %.1f · 요청 %d건",
+                        subtitle = stringResource(
+                            R.string.dashboard_metric_speed_subtitle,
                             state.serverMetrics.peakTokensPerSecond,
                             state.serverMetrics.totalRequests,
                         ),
@@ -536,9 +548,13 @@ fun DashboardScreen(
                             .fillMaxHeight(),
                     )
                     ExpressiveMetricTile(
-                        title = "가용 RAM · KV 재사용",
-                        value = String.format(Locale.US, "%.1f / %.1f GB", availGb, totalGb),
-                        subtitle = "KV 절감 ${state.serverMetrics.totalKvReusedTokens} tok",
+                        title = stringResource(R.string.dashboard_metric_ram_title),
+                        value = String.format(Locale.US, "%.1f GB", availGb),
+                        subtitle = stringResource(
+                            R.string.dashboard_metric_ram_subtitle,
+                            totalGb,
+                            state.serverMetrics.totalKvReusedTokens,
+                        ),
                         icon = Icons.Rounded.Memory,
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -555,9 +571,15 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ExpressiveMetricTile(
-                        title = "발열 · 적응형 스레드",
-                        value = String.format(Locale.US, "%.1f°C · %d%%", health.batteryTempC, health.batteryPercent),
-                        subtitle = "${health.thermalLabel} · D:${health.recommendedDecodeThreads} / P:${health.recommendedPrefillThreads}",
+                        title = stringResource(R.string.dashboard_metric_thermal_title),
+                        value = String.format(Locale.US, "%.1f°C", health.batteryTempC),
+                        subtitle = stringResource(
+                            R.string.dashboard_metric_thermal_subtitle,
+                            health.batteryPercent,
+                            health.thermalLabel,
+                            health.recommendedDecodeThreads,
+                            health.recommendedPrefillThreads,
+                        ),
                         icon = if (health.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.DeviceThermostat,
                         containerColor = if (health.guardAllowed) {
                             MaterialTheme.colorScheme.surfaceContainerHigh
@@ -574,11 +596,17 @@ fun DashboardScreen(
                             .fillMaxHeight(),
                     )
                     ExpressiveMetricTile(
-                        title = "WakeLock · Shizuku",
-                        value = if (state.wakeLockStatus.cpuWakeLockHeld) "강력 잠금" else "대기",
+                        title = stringResource(R.string.dashboard_metric_wakelock_title),
+                        value = stringResource(
+                            if (state.wakeLockStatus.cpuWakeLockHeld) {
+                                R.string.dashboard_metric_wakelock_locked
+                            } else {
+                                R.string.state_standby
+                            },
+                        ),
                         subtitle = when (state.shizukuState.availability) {
-                            ShizukuAvailability.BOOST_ACTIVE -> "Shizuku 터보 활성"
-                            ShizukuAvailability.READY -> "Shizuku 준비됨"
+                            ShizukuAvailability.BOOST_ACTIVE -> stringResource(R.string.dashboard_metric_shizuku_active)
+                            ShizukuAvailability.READY -> stringResource(R.string.dashboard_metric_shizuku_ready)
                             else -> state.wakeLockStatus.wifiLockModeLabel
                         },
                         icon = if (state.shizukuState.boostApplied) Icons.Rounded.Shield else Icons.Rounded.Lock,
@@ -610,22 +638,25 @@ fun DashboardScreen(
                         Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Shizuku 백그라운드 RAM 정리",
+                                text = stringResource(R.string.dashboard_shizuku_reclaim_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
                                 text = if (state.shizukuState.lastReclaimedMb > 0) {
-                                    "최근 ${state.shizukuState.lastReclaimedMb} MB 확보됨 · 대형 GGUF 로드 전 권장"
+                                    stringResource(
+                                        R.string.dashboard_shizuku_reclaim_recent,
+                                        state.shizukuState.lastReclaimedMb,
+                                    )
                                 } else {
-                                    "대형 모델 로드 전 캐시된 백그라운드 프로세스 정리 (am kill-all)"
+                                    stringResource(R.string.dashboard_shizuku_reclaim_desc)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         FilledTonalButton(onClick = onReclaimRam) {
-                            Text("RAM 확보")
+                            Text(stringResource(R.string.dashboard_btn_reclaim_ram))
                         }
                     }
                 }
@@ -635,8 +666,8 @@ fun DashboardScreen(
         // 7. Quick Client Snippets (Ollama CLI / cURL / Python Ollama / OpenAI SDK)
         item {
             ExpressiveSectionHeader(
-                title = "클라이언트 빠른 연결 스니펫",
-                subtitle = "PC·노트북·에이전트에서 이 스마트폰을 Ollama/OpenAI API로 바로 호출하세요",
+                title = stringResource(R.string.dashboard_snippets_title),
+                subtitle = stringResource(R.string.dashboard_snippets_subtitle),
             )
         }
 

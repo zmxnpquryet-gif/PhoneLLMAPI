@@ -365,7 +365,7 @@ class ModelRepository(
                 supportsThinking = inferThinking(fileName),
                 isEmbeddingModel = inferEmbedding(fileName),
                 tier = if (inferEmbedding(fileName)) ModelTier.EMBEDDING else ModelTier.SWEET_SPOT,
-                descriptionKo = "URL에서 직접 다운로드한 GGUF 모델",
+                descriptionKo = "GGUF model downloaded directly from URL",
             )
             return downloadCatalogModel(synthetic)
         }

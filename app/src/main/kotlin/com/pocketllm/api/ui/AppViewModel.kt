@@ -4,10 +4,12 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pocketllm.api.AppContainer
 import com.pocketllm.api.PocketLlmApplication
+import com.pocketllm.api.R
 import com.pocketllm.api.data.AppSettings
 import com.pocketllm.api.data.CatalogModel
 import com.pocketllm.api.data.DownloadProgress
@@ -29,6 +31,7 @@ import com.pocketllm.api.server.ServerLiveMetrics
 import com.pocketllm.api.server.ServerState
 import com.pocketllm.api.service.LlmServerForegroundService
 import com.pocketllm.api.shizuku.ShizukuTurboState
+import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.system.CpuTopology
 import com.pocketllm.api.system.DeviceHealthSnapshot
 import com.pocketllm.api.system.GuardPolicy
@@ -131,6 +134,10 @@ data class PocketLlmUiState(
 class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val container: AppContainer = (app as PocketLlmApplication).container
+
+    /** Resolves [resId] in the currently selected app language rather than the system locale. */
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(app).getString(resId, *args)
 
     private val _uiState = MutableStateFlow(buildInitialState())
 
@@ -302,7 +309,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (id.isEmpty()) return
         viewModelScope.launch {
             container.settingsRepository.update { it.copy(selectedModelId = id) }
-            setBanner("모델을 불러오는 중: $id")
+            setBanner(str(R.string.dashboard_model_loading))
             val result: Result<LoadedModelInfo> = try {
                 val (_, info) = withContext(Dispatchers.IO) {
                     container.lifecycle.ensureLoaded(id, container.buildCurrentLoadConfig())
@@ -314,8 +321,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 Result.failure(t)
             }
             result.fold(
-                onSuccess = { info -> setBanner("모델 로드 완료: ${info.descriptor.displayName}") },
-                onFailure = { error -> setBanner("모델 로드 실패: ${describeError(error)}") },
+                onSuccess = { info ->
+                    setBanner(str(R.string.banner_model_loaded, info.descriptor.displayName))
+                },
+                onFailure = { error ->
+                    setBanner(str(R.string.banner_model_load_failed, describeError(error)))
+                },
             )
         }
     }
@@ -332,8 +343,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 Result.failure(t)
             }
             result.fold(
-                onSuccess = { setBanner("활성 모델을 언로드했습니다.") },
-                onFailure = { error -> setBanner("모델 언로드 실패: ${describeError(error)}") },
+                onSuccess = { setBanner(str(R.string.banner_model_unloaded)) },
+                onFailure = { error ->
+                    setBanner(str(R.string.banner_model_unload_failed, describeError(error)))
+                },
             )
         }
     }
@@ -351,9 +364,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             setBanner(
                 if (error == null) {
-                    "KV 캐시를 비웠습니다."
+                    str(R.string.banner_kv_cleared)
                 } else {
-                    "KV 캐시 초기화 실패: ${describeError(error)}"
+                    str(R.string.banner_kv_clear_failed, describeError(error))
                 },
             )
         }
@@ -373,13 +386,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 container.modelRepository.downloadCatalogModel(item).collect { progress ->
                     if (progress.status == "success") {
                         autoSelectRealModelIfDiagnostic(item.ollamaTag)
-                        setBanner("모델 다운로드 완료: ${item.displayName}")
+                        setBanner(str(R.string.banner_download_complete, item.displayName))
                     }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                setBanner("모델 다운로드 실패: ${describeError(t)}")
+                setBanner(str(R.string.banner_download_failed, describeError(t)))
             }
         }
     }
@@ -387,14 +400,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Pauses an in-flight download, keeping its `.part` file for a later resume. */
     fun pauseDownload(ollamaTag: String) {
         container.modelRepository.pauseDownload(ollamaTag)
-        setBanner("다운로드를 중단했습니다 (이어받기 가능): $ollamaTag")
+        setBanner(str(R.string.banner_download_paused, ollamaTag))
     }
 
     /** Stops an active or paused download, deletes its `.part` file, and resets to initial state. */
     fun cancelDownload(ollamaTag: String) {
         viewModelScope.launch {
             container.modelRepository.cancelAndDeleteDownload(ollamaTag)
-            setBanner("다운로드를 취소하고 임시 파일을 삭제했습니다: $ollamaTag")
+            setBanner(str(R.string.banner_download_cancelled, ollamaTag))
         }
     }
 
@@ -411,7 +424,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Imports a user-picked `.gguf` document via SAF. The repository validates the GGUF header. */
     fun importLocalGguf(uri: Uri, displayName: String?) {
         viewModelScope.launch {
-            setBanner("GGUF 파일을 가져오는 중...")
+            setBanner(str(R.string.banner_importing_gguf))
             val result: Result<ModelDescriptor> = try {
                 container.modelRepository.importFromUri(uri, displayName)
             } catch (c: CancellationException) {
@@ -422,9 +435,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             result.fold(
                 onSuccess = { descriptor ->
                     autoSelectRealModelIfDiagnostic(descriptor.id)
-                    setBanner("GGUF 가져오기 완료: ${descriptor.displayName}")
+                    setBanner(str(R.string.banner_import_complete, descriptor.displayName))
                 },
-                onFailure = { error -> setBanner("GGUF 가져오기 실패: ${describeError(error)}") },
+                onFailure = { error ->
+                    setBanner(str(R.string.banner_import_failed, describeError(error)))
+                },
             )
         }
     }
@@ -460,12 +475,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                                 it.copy(selectedModelId = nextRealModel)
                             }
                         }
-                        setBanner("모델을 삭제했습니다: $modelId")
+                        setBanner(str(R.string.banner_model_deleted, modelId))
                     } else {
-                        setBanner("삭제할 모델을 찾지 못했습니다: $modelId")
+                        setBanner(str(R.string.banner_model_not_found, modelId))
                     }
                 },
-                onFailure = { error -> setBanner("모델 삭제 실패: ${describeError(error)}") },
+                onFailure = { error ->
+                    setBanner(str(R.string.banner_model_delete_failed, describeError(error)))
+                },
             )
         }
     }
@@ -484,6 +501,15 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Persists the selected app language [tag] (`""` follows the system language) and refreshes
+     * the system-derived status so localized labels are re-evaluated in the new language.
+     */
+    fun setAppLanguage(tag: String) {
+        container.settingsRepository.update { it.copy(appLanguageTag = tag) }
+        refreshSystemStatus()
+    }
+
+    /**
      * Applies one of the high-level tuning presets, using the detected CPU topology's thread
      * recommendations for the preset's thread counts.
      */
@@ -495,14 +521,20 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         )
         val updated = container.settingsRepository.settings.value
         applyRuntimeConfig(updated)
-        setBanner("최적화 프리셋 적용: ${profile.displayName}")
+        val presetLabel = when (profile) {
+            OptimizationProfile.EXTREME_SPEED -> str(R.string.preset_speed)
+            OptimizationProfile.BALANCED -> str(R.string.preset_balanced)
+            OptimizationProfile.ULTRA_LOW_RAM -> str(R.string.preset_low_ram)
+            OptimizationProfile.QUALITY -> str(R.string.preset_quality)
+        }
+        setBanner(str(R.string.banner_preset_applied, presetLabel))
     }
 
     /** Mints a new local API key and makes it effective on the live server immediately. */
     fun regenerateApiKey() {
         container.settingsRepository.regenerateApiKey()
         applyRuntimeConfig(container.settingsRepository.settings.value)
-        setBanner("새 API 키를 생성했습니다. 연결된 클라이언트의 키를 업데이트하세요.")
+        setBanner(str(R.string.banner_api_key_regenerated))
     }
 
     /** Pushes the parts of [updated] that runtime components cache without restarting the app. */
@@ -524,11 +556,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * WakeLock/foreground-service path is what keeps the phone serving requests in Doze.
      */
     fun requestBatteryOptimizationExemption() {
-        val alreadyExempt = runCatching {
-            container.wakeLockManager.refreshStatus().batteryOptimizationIgnored
-        }.getOrDefault(false)
-        if (alreadyExempt) {
-            setBanner("이미 배터리 최적화 예외가 적용되어 있습니다.")
+        val freshStatus = runCatching { container.wakeLockManager.refreshStatus() }.getOrNull()
+        if (freshStatus != null) {
+            _uiState.update { it.copy(wakeLockStatus = freshStatus) }
+        }
+        if (freshStatus?.batteryOptimizationIgnored == true) {
+            setBanner(str(R.string.banner_battery_already_exempt))
             return
         }
         val opened = runCatching {
@@ -536,7 +569,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.isSuccess
         if (!opened) {
-            setBanner("배터리 최적화 설정 화면을 열 수 없습니다.")
+            setBanner(str(R.string.banner_battery_settings_unavailable))
         }
     }
 
@@ -561,9 +594,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             setBanner(
                 if (reclaimedMb > 0) {
-                    "Shizuku로 RAM ${reclaimedMb}MB를 확보했습니다."
+                    str(R.string.banner_shizuku_reclaimed, reclaimedMb)
                 } else {
-                    "Shizuku RAM 회수 불가: 연결과 권한을 확인하세요."
+                    str(R.string.banner_shizuku_reclaim_unavailable)
                 },
             )
         }
@@ -594,9 +627,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             setBanner(
                 when {
-                    enabled && ok -> "Shizuku 부스트를 켰습니다."
-                    enabled -> "Shizuku 부스트 실패: 연결과 권한을 확인하세요."
-                    else -> "Shizuku 부스트를 껐습니다."
+                    enabled && ok -> str(R.string.banner_shizuku_enabled)
+                    enabled -> str(R.string.banner_shizuku_enable_failed)
+                    else -> str(R.string.banner_shizuku_disabled)
                 },
             )
         }
@@ -680,9 +713,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 val detail = failure
                 updateAssistantMessage(assistantId) { message ->
                     if (message.content.isEmpty()) {
-                        message.copy(content = "오류: $detail")
+                        message.copy(content = str(R.string.playground_error_prefix, detail))
                     } else {
-                        message.copy(content = message.content + "\n\n[오류: $detail]")
+                        message.copy(
+                            content = message.content + str(R.string.playground_error_suffix, detail),
+                        )
                     }
                 }
             } finally {
@@ -692,7 +727,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (generationCounter.get() == generation) {
                     _uiState.update { it.copy(playgroundGenerating = false) }
                     failure?.let { detail ->
-                        _uiState.update { it.copy(statusBannerMessage = "테스트 생성 실패: $detail") }
+                        _uiState.update {
+                            it.copy(
+                                statusBannerMessage = str(R.string.banner_playground_error, detail),
+                            )
+                        }
                     }
                 }
             }
@@ -714,7 +753,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     if (message.isStreaming) {
                         message.copy(
                             isStreaming = false,
-                            content = message.content.ifEmpty { "생성이 중지되었습니다." },
+                            content = message.content.ifEmpty { str(R.string.playground_stopped) },
                         )
                     } else {
                         message
@@ -850,7 +889,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                         ?.trim()
                         .orEmpty()
                     throw IOException(
-                        "로컬 Ollama API 오류 (HTTP ${response.code})" +
+                        str(R.string.playground_http_error, response.code) +
                             if (errorBody.isNotEmpty()) ": ${errorBody.take(400)}" else "",
                     )
                 }
@@ -932,7 +971,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val message = error.message?.trim().orEmpty()
         return when {
             message.isNotEmpty() -> message.take(300)
-            else -> error.javaClass.simpleName.ifBlank { "알 수 없는 오류" }
+            else -> error.javaClass.simpleName.ifBlank { str(R.string.error_unknown) }
         }
     }
 

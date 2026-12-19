@@ -9,8 +9,11 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.StringRes
+import com.pocketllm.api.R
 import com.pocketllm.api.server.DeviceGuardDecision
 import com.pocketllm.api.server.DeviceGuardProvider
+import com.pocketllm.api.system.AppLocaleManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +42,7 @@ data class DeviceHealthSnapshot(
     val isCharging: Boolean = false,
     val batteryTempC: Float = 30f,
     val thermalStatus: Int = 0,
-    val thermalLabel: String = "정상",
+    val thermalLabel: String = "Normal",
     val thermalHeadroom: Float = Float.NaN,
     val totalRamBytes: Long = 0L,
     val availableRamBytes: Long = 0L,
@@ -201,7 +204,7 @@ class DeviceHealthMonitor(
             val overTemperature = snapshot.batteryTempC >= policy.maxBatteryTempC
             if (criticalThermal || overTemperature) {
                 return DeviceGuardDecision.Rejected(
-                    reason = "기기 과열 보호 작동 중 (${snapshot.batteryTempC}°C)",
+                    reason = lstr(R.string.guard_overheat, snapshot.batteryTempC),
                     retryAfterSeconds = 20,
                     statusCode = 503,
                 )
@@ -211,7 +214,7 @@ class DeviceHealthMonitor(
             val chargingOverrides = policy.allowWhileCharging && snapshot.isCharging
             if (!chargingOverrides && snapshot.batteryPercent < policy.minBatteryPercent) {
                 return DeviceGuardDecision.Rejected(
-                    reason = "배터리 부족 보호 작동 중 (${snapshot.batteryPercent}%)",
+                    reason = lstr(R.string.guard_low_battery, snapshot.batteryPercent),
                     retryAfterSeconds = 60,
                     statusCode = 503,
                 )
@@ -257,15 +260,19 @@ class DeviceHealthMonitor(
     }
 
     private fun thermalLabel(status: Int): String = when (status) {
-        PowerManager.THERMAL_STATUS_NONE -> "정상"
-        PowerManager.THERMAL_STATUS_LIGHT -> "약간 높음"
-        PowerManager.THERMAL_STATUS_MODERATE -> "보통"
-        PowerManager.THERMAL_STATUS_SEVERE -> "높음"
-        PowerManager.THERMAL_STATUS_CRITICAL -> "위험"
-        PowerManager.THERMAL_STATUS_EMERGENCY -> "매우 위험"
-        PowerManager.THERMAL_STATUS_SHUTDOWN -> "종료 임박"
-        else -> "정상"
+        PowerManager.THERMAL_STATUS_NONE -> lstr(R.string.thermal_none)
+        PowerManager.THERMAL_STATUS_LIGHT -> lstr(R.string.thermal_light)
+        PowerManager.THERMAL_STATUS_MODERATE -> lstr(R.string.thermal_moderate)
+        PowerManager.THERMAL_STATUS_SEVERE -> lstr(R.string.thermal_severe)
+        PowerManager.THERMAL_STATUS_CRITICAL -> lstr(R.string.thermal_critical)
+        PowerManager.THERMAL_STATUS_EMERGENCY -> lstr(R.string.thermal_emergency)
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> lstr(R.string.thermal_shutdown)
+        else -> lstr(R.string.thermal_none)
     }
+
+    /** Resolves a localized string in the currently selected app language. */
+    private fun lstr(@StringRes id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(appContext).getString(id, *args)
 
     private fun readThermalStatus(): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

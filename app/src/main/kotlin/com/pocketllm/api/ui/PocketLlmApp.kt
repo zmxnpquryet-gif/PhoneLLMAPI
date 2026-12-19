@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -43,12 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pocketllm.api.R
+import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.ui.screens.DashboardScreen
 import com.pocketllm.api.ui.screens.LogsScreen
 import com.pocketllm.api.ui.screens.ModelsScreen
@@ -58,16 +62,16 @@ import com.pocketllm.api.ui.screens.SettingsScreen
 /**
  * The five top-level destinations of PocketLLM.
  *
- * @property label Korean label shown in the [ShortNavigationBar] and used as the icon's
+ * @property labelRes string resource shown in the [ShortNavigationBar] and used as the icon's
  *   content description.
  * @property icon Material icon rendered for the destination.
  */
-private enum class PocketTab(val label: String, val icon: ImageVector) {
-    DASHBOARD("대시보드", Icons.Rounded.Bolt),
-    MODELS("모델", Icons.Rounded.Memory),
-    PLAYGROUND("테스트", Icons.Rounded.Forum),
-    LOGS("로그", Icons.Rounded.Terminal),
-    SETTINGS("최적화", Icons.Rounded.Tune),
+private enum class PocketTab(@StringRes val labelRes: Int, val icon: ImageVector) {
+    DASHBOARD(R.string.tab_dashboard, Icons.Rounded.Bolt),
+    MODELS(R.string.tab_models, Icons.Rounded.Memory),
+    PLAYGROUND(R.string.tab_playground, Icons.Rounded.Forum),
+    LOGS(R.string.tab_logs, Icons.Rounded.Terminal),
+    SETTINGS(R.string.tab_settings, Icons.Rounded.Tune),
 }
 
 /**
@@ -108,6 +112,9 @@ fun PocketLlmApp(viewModel: AppViewModel) {
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val selectedLanguageTag = remember(state.settings.appLanguageTag) {
+        AppLocaleManager.getSavedLanguageTag(context)
+    }
 
     // SAF picker for importing a local .gguf file. The display name is used as the suggested
     // model name; the repository sanitizes it and validates the GGUF magic header itself.
@@ -172,12 +179,12 @@ fun PocketLlmApp(viewModel: AppViewModel) {
                         icon = {
                             Icon(
                                 imageVector = tab.icon,
-                                contentDescription = tab.label,
+                                contentDescription = stringResource(tab.labelRes),
                             )
                         },
                         label = {
                             Text(
-                                text = tab.label,
+                                text = stringResource(tab.labelRes),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -236,6 +243,11 @@ fun PocketLlmApp(viewModel: AppViewModel) {
 
                 PocketTab.SETTINGS -> SettingsScreen(
                     state = state,
+                    selectedLanguageTag = selectedLanguageTag,
+                    onSelectLanguage = { tag ->
+                        AppLocaleManager.applyLanguage(context, tag)
+                        viewModel.setAppLanguage(tag)
+                    },
                     onUpdateSettings = viewModel::updateSettings,
                     onApplyPreset = viewModel::applyOptimizationPreset,
                     onRegenerateKey = viewModel::regenerateApiKey,
@@ -269,8 +281,8 @@ private fun Context.displayNameFor(uri: Uri): String? = runCatching {
 /** Copies plain text to the clipboard, showing a confirmation on Android 12 and older. */
 private fun Context.copyToClipboard(text: String) {
     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(getString(com.pocketllm.api.R.string.app_name), text))
+    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        Toast.makeText(this, "클립보드에 복사했습니다", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.toast_copied_clipboard), Toast.LENGTH_SHORT).show()
     }
 }

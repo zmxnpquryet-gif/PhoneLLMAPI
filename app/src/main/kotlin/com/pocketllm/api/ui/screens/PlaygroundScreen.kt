@@ -56,9 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketllm.api.R
 import com.pocketllm.api.server.ServerState
 import com.pocketllm.api.ui.PlaygroundMessage
 import com.pocketllm.api.ui.PocketLlmUiState
@@ -87,7 +89,7 @@ fun PlaygroundScreen(
     val isHttpLive = state.serverState is ServerState.Running
     val rawTargetModel = state.loadedModel?.descriptor?.id ?: state.settings.selectedModelId
     val targetModelLabel = if (rawTargetModel == "pocketllm-diagnostic:latest") {
-        "API 연결 테스트 모드 (실제 모델 미설치)"
+        stringResource(R.string.playground_diagnostic_label)
     } else {
         rawTargetModel
     }
@@ -115,12 +117,20 @@ fun PlaygroundScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "온디바이스 API 테스트",
+                            text = stringResource(R.string.playground_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                         )
                         Text(
-                            text = "${if (isHttpLive) "HTTP /api/chat 스트리밍" else "직접 엔진 호출"} · $targetModelLabel",
+                            text = "${
+                                stringResource(
+                                    if (isHttpLive) {
+                                        R.string.playground_mode_http
+                                    } else {
+                                        R.string.playground_mode_direct
+                                    },
+                                )
+                            } · $targetModelLabel",
                             style = PocketMonoStyle,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -128,7 +138,10 @@ fun PlaygroundScreen(
                         )
                     }
                     IconButton(onClick = onClear, enabled = state.playgroundMessages.isNotEmpty()) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "대화 비우기")
+                        Icon(
+                            Icons.Rounded.DeleteSweep,
+                            contentDescription = stringResource(R.string.cd_clear_chat),
+                        )
                     }
                 }
 
@@ -142,19 +155,19 @@ fun PlaygroundScreen(
                         selected = state.playgroundThinkEnabled,
                         onClick = { onUpdateOptions(null, !state.playgroundThinkEnabled, null) },
                         leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Thinking") },
+                        label = { Text(stringResource(R.string.playground_chip_thinking)) },
                     )
                     FilterChip(
                         selected = state.playgroundJsonMode,
                         onClick = { onUpdateOptions(null, null, !state.playgroundJsonMode) },
                         leadingIcon = { Icon(Icons.Rounded.DataObject, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("JSON 모드") },
+                        label = { Text(stringResource(R.string.playground_chip_json)) },
                     )
                     FilterChip(
                         selected = showSystemEditor,
                         onClick = { showSystemEditor = !showSystemEditor },
                         leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("시스템 프롬프트") },
+                        label = { Text(stringResource(R.string.playground_chip_system)) },
                     )
                 }
 
@@ -162,7 +175,7 @@ fun PlaygroundScreen(
                     OutlinedTextField(
                         value = state.playgroundSystemPrompt,
                         onValueChange = { onUpdateOptions(it, null, null) },
-                        label = { Text("System Prompt") },
+                        label = { Text(stringResource(R.string.playground_system_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
                         maxLines = 4,
@@ -200,19 +213,19 @@ fun PlaygroundScreen(
                         )
                     }
                     Text(
-                        text = "스마트폰 LLM API 바로 테스트하기",
+                        text = stringResource(R.string.playground_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "서버가 켜져 있으면 실제 localhost /api/chat NDJSON 스트림으로 검증합니다.",
+                        text = stringResource(R.string.playground_empty_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     val quickPrompts = listOf(
-                        "한국어로 간단히 자기소개해줘",
-                        "JSON 형식으로 서울 당일치기 코스 3곳 추천해줘",
-                        "온디바이스 llama.cpp 서버의 장점을 3줄로 정리해줘",
+                        stringResource(R.string.playground_sample_1),
+                        stringResource(R.string.playground_sample_2),
+                        stringResource(R.string.playground_sample_3),
                     )
                     Column(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -258,7 +271,7 @@ fun PlaygroundScreen(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("로컬 LLM API에 프롬프트 전송...") },
+                    placeholder = { Text(stringResource(R.string.playground_input_hint)) },
                     modifier = Modifier.weight(1f),
                     maxLines = 4,
                     shape = RoundedCornerShape(22.dp),
@@ -286,7 +299,9 @@ fun PlaygroundScreen(
                 ) {
                     Icon(
                         imageVector = if (state.playgroundGenerating) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                        contentDescription = if (state.playgroundGenerating) "중단" else "전송",
+                        contentDescription = stringResource(
+                            if (state.playgroundGenerating) R.string.action_stop else R.string.action_send,
+                        ),
                     )
                 }
             }
@@ -338,7 +353,7 @@ private fun ChatMessageBubble(msg: PlaygroundMessage) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "사고 과정 (Thinking)",
+                                    text = stringResource(R.string.playground_thinking_header),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.tertiary,

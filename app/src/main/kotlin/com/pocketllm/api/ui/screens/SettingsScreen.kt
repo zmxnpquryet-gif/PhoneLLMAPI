@@ -47,14 +47,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketllm.api.R
 import com.pocketllm.api.data.AppSettings
 import com.pocketllm.api.engine.KvCacheType
 import com.pocketllm.api.engine.OptimizationProfile
 import com.pocketllm.api.shizuku.ShizukuAvailability
+import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.ui.PocketLlmUiState
 import com.pocketllm.api.ui.components.ExpressiveSectionHeader
 import com.pocketllm.api.ui.components.ExpressiveStatusBadge
@@ -65,6 +68,8 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     state: PocketLlmUiState,
+    selectedLanguageTag: String,
+    onSelectLanguage: (String) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onApplyPreset: (OptimizationProfile) -> Unit,
     onRegenerateKey: () -> Unit,
@@ -83,11 +88,48 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // 0. Language Selection
+        item {
+            SettingsCard(
+                title = stringResource(R.string.settings_language_title),
+                subtitle = stringResource(R.string.settings_language_subtitle),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppLocaleManager.supportedLanguages.forEach { option ->
+                        FilterChip(
+                            selected = selectedLanguageTag.equals(option.tag, ignoreCase = true),
+                            onClick = { onSelectLanguage(option.tag) },
+                            label = {
+                                Text(
+                                    if (option.tag.isEmpty()) {
+                                        stringResource(R.string.lang_system)
+                                    } else {
+                                        option.nativeLabel
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         // 1. Extreme Optimization Presets & Hardware Info
         item {
             SettingsCard(
-                title = "극한 사양 최적화 프리셋",
-                subtitle = "${state.cpuTopology.socName} · Prime ${state.cpuTopology.primeCores.size} / Perf ${state.cpuTopology.performanceCores.size} / Eff ${state.cpuTopology.efficiencyCores.size}코어",
+                title = stringResource(R.string.settings_presets_title),
+                subtitle = stringResource(
+                    R.string.settings_presets_subtitle,
+                    state.cpuTopology.socName,
+                    state.cpuTopology.primeCores.size,
+                    state.cpuTopology.performanceCores.size,
+                    state.cpuTopology.efficiencyCores.size,
+                ),
             ) {
                 Row(
                     modifier = Modifier
@@ -99,12 +141,23 @@ fun SettingsScreen(
                         FilterChip(
                             selected = s.optimizationProfile == profile,
                             onClick = { onApplyPreset(profile) },
-                            label = { Text(profile.displayName) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (profile) {
+                                            OptimizationProfile.EXTREME_SPEED -> R.string.preset_speed
+                                            OptimizationProfile.BALANCED -> R.string.preset_balanced
+                                            OptimizationProfile.ULTRA_LOW_RAM -> R.string.preset_low_ram
+                                            OptimizationProfile.QUALITY -> R.string.preset_quality
+                                        },
+                                    ),
+                                )
+                            },
                         )
                     }
                 }
                 Text(
-                    text = "네이티브 백엔드: ${state.nativeBackendInfo}",
+                    text = stringResource(R.string.settings_native_backend, state.nativeBackendInfo),
                     style = PocketMonoStyle,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -114,10 +167,14 @@ fun SettingsScreen(
         // 2. llama.cpp Engine & KV Cache Extreme Tuning
         item {
             SettingsCard(
-                title = "llama.cpp 엔진 · KV 캐시 극한 튜닝",
-                subtitle = "메인브랜치 GGML 런타임 SIMD 자동 디스패치 + KV Prefix 캐싱 적용",
+                title = stringResource(R.string.settings_engine_title),
+                subtitle = stringResource(R.string.settings_engine_subtitle),
             ) {
-                Text("KV 캐시 양자화 (메모리·대역폭 최적화)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = stringResource(R.string.settings_kv_quant_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -128,26 +185,36 @@ fun SettingsScreen(
                         FilterChip(
                             selected = s.kvCacheType == kv,
                             onClick = { onUpdateSettings { it.copy(kvCacheType = kv) } },
-                            label = { Text(kv.displayLabel) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (kv) {
+                                            KvCacheType.F16 -> R.string.kv_f16_label
+                                            KvCacheType.Q8_0 -> R.string.kv_q8_label
+                                            KvCacheType.Q4_0 -> R.string.kv_q4_label
+                                        },
+                                    ),
+                                )
+                            },
                         )
                     }
                 }
 
                 ToggleRow(
-                    title = "Flash Attention 활성화",
-                    subtitle = "양자화 KV 캐시 및 긴 컨텍스트 처리 가속 (권장)",
+                    title = stringResource(R.string.settings_flash_attn_title),
+                    subtitle = stringResource(R.string.settings_flash_attn_subtitle),
                     checked = s.flashAttention,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(flashAttention = v) } },
                 )
                 ToggleRow(
-                    title = "mmap 제로카피 로딩",
-                    subtitle = "모델 파일을 가상 메모리에 직접 매핑해 로드 시간 및 초기 RAM 최소화",
+                    title = stringResource(R.string.settings_mmap_title),
+                    subtitle = stringResource(R.string.settings_mmap_subtitle),
                     checked = s.useMmap,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(useMmap = v) } },
                 )
                 ToggleRow(
-                    title = "빅코어(Prime/Perf) 스레드 고정",
-                    subtitle = "디코드 시 리틀코어 병목 방지를 위해 고성능 코어에만 스케줄링",
+                    title = stringResource(R.string.settings_big_cores_title),
+                    subtitle = stringResource(R.string.settings_big_cores_subtitle),
                     checked = s.pinBigCores,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(pinBigCores = v) } },
                 )
@@ -155,26 +222,34 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 ChipSelectionRow(
-                    title = "컨텍스트 길이 (n_ctx)",
+                    title = stringResource(R.string.settings_ctx_length),
                     options = listOf(2048 to "2K", 4096 to "4K", 8192 to "8K", 16384 to "16K"),
                     selected = s.contextLength,
                     onSelect = { v -> onUpdateSettings { it.copy(contextLength = v) } },
                 )
                 ChipSelectionRow(
-                    title = "프리필 배치 크기 (n_batch)",
+                    title = stringResource(R.string.settings_batch_size),
                     options = listOf(256 to "256", 512 to "512", 1024 to "1024"),
                     selected = s.batchSize,
                     onSelect = { v -> onUpdateSettings { it.copy(batchSize = v, ubatchSize = (v / 2).coerceAtLeast(128)) } },
                 )
                 ChipSelectionRow(
-                    title = "디코드 스레드 수 (0=SoC 자동 ${state.cpuTopology.recommendedDecodeThreads})",
-                    options = listOf(0 to "자동", 2 to "2", 3 to "3", 4 to "4", 6 to "6"),
+                    title = stringResource(
+                        R.string.settings_decode_threads,
+                        state.cpuTopology.recommendedDecodeThreads,
+                    ),
+                    options = listOf(0 to stringResource(R.string.settings_option_auto), 2 to "2", 3 to "3", 4 to "4", 6 to "6"),
                     selected = s.customDecodeThreads,
                     onSelect = { v -> onUpdateSettings { it.copy(customDecodeThreads = v) } },
                 )
                 ChipSelectionRow(
-                    title = "Ollama Keep-Alive 자동 언로드",
-                    options = listOf(0 to "즉시(0)", 5 to "5분", 15 to "15분", -1 to "영구(-1)"),
+                    title = stringResource(R.string.settings_keep_alive),
+                    options = listOf(
+                        0 to stringResource(R.string.settings_keep_alive_immediate),
+                        5 to stringResource(R.string.settings_keep_alive_5m),
+                        15 to stringResource(R.string.settings_keep_alive_15m),
+                        -1 to stringResource(R.string.settings_keep_alive_forever),
+                    ),
                     selected = s.defaultKeepAliveMinutes,
                     onSelect = { v -> onUpdateSettings { it.copy(defaultKeepAliveMinutes = v) } },
                 )
@@ -184,24 +259,24 @@ fun SettingsScreen(
         // 3. Extreme WakeLock & Thermal/Battery Guard
         item {
             SettingsCard(
-                title = "강력한 WakeLock · 발열/배터리 보호",
-                subtitle = "화면 꺼짐·Doze 진입 시에도 연결이 끊기지 않도록 CPU/Wi-Fi 잠금 유지",
+                title = stringResource(R.string.settings_power_title),
+                subtitle = stringResource(R.string.settings_power_subtitle),
             ) {
                 ToggleRow(
-                    title = "강력한 CPU WakeLock (PARTIAL_WAKE_LOCK)",
-                    subtitle = "15분 주기 자동 갱신 워치독으로 절전 모드 CPU 중단 방지",
+                    title = stringResource(R.string.settings_wakelock_cpu_title),
+                    subtitle = stringResource(R.string.settings_wakelock_cpu_subtitle),
                     checked = s.enableStrongWakeLock,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableStrongWakeLock = v) } },
                 )
                 ToggleRow(
-                    title = "저지연 Wi-Fi 락 (WIFI_MODE_FULL_LOW_LATENCY)",
-                    subtitle = "스트리밍 응답 지연을 줄이고 LAN 소켓 끊김 방지",
+                    title = stringResource(R.string.settings_wakelock_wifi_title),
+                    subtitle = stringResource(R.string.settings_wakelock_wifi_subtitle),
                     checked = s.enableWifiLowLatencyLock,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableWifiLowLatencyLock = v) } },
                 )
                 ToggleRow(
-                    title = "앱 실행 중 화면 켜짐 유지",
-                    subtitle = "장시간 모니터링 시 디스플레이 자동 꺼짐 방지",
+                    title = stringResource(R.string.settings_keep_screen_title),
+                    subtitle = stringResource(R.string.settings_keep_screen_subtitle),
                     checked = s.keepScreenAwakeInApp,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(keepScreenAwakeInApp = v) } },
                 )
@@ -218,15 +293,15 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "배터리 최적화 예외 (Doze 해제)",
+                                text = stringResource(R.string.settings_doze_row_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
                                 text = if (state.wakeLockStatus.batteryOptimizationIgnored) {
-                                    "적용 완료 · 백그라운드 상시 실행 가능"
+                                    stringResource(R.string.settings_doze_row_applied)
                                 } else {
-                                    "미적용 · 장시간 서버 가동을 위해 허용 권장"
+                                    stringResource(R.string.settings_doze_row_not_applied)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -234,10 +309,14 @@ fun SettingsScreen(
                         }
                         if (!state.wakeLockStatus.batteryOptimizationIgnored) {
                             FilledTonalButton(onClick = onRequestBatteryExempt, shape = CircleShape) {
-                                Text("설정")
+                                Text(stringResource(R.string.action_configure))
                             }
                         } else {
-                            ExpressiveStatusBadge(label = "허용됨", isActive = true, activeColor = PocketColors.Emerald)
+                            ExpressiveStatusBadge(
+                                label = stringResource(R.string.state_allowed),
+                                isActive = true,
+                                activeColor = PocketColors.Emerald,
+                            )
                         }
                     }
                 }
@@ -245,19 +324,19 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 ToggleRow(
-                    title = "발열 연동 동적 스레드 스케일링",
-                    subtitle = "Android Thermal Headroom을 모니터링해 커널 쓰로틀링 전에 스레드를 선제 조절",
+                    title = stringResource(R.string.settings_adaptive_threads_title),
+                    subtitle = stringResource(R.string.settings_adaptive_threads_subtitle),
                     checked = s.enableAdaptiveThreads,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableAdaptiveThreads = v) } },
                 )
                 ToggleRow(
-                    title = "과열 보호 차단 (HTTP 503)",
-                    subtitle = "배터리 온도 상한 초과 시 신규 추론 요청을 일시 거절해 기기 보호",
+                    title = stringResource(R.string.settings_thermal_guard_title),
+                    subtitle = stringResource(R.string.settings_thermal_guard_subtitle),
                     checked = s.enableThermalGuard,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableThermalGuard = v) } },
                 )
                 StepperRow(
-                    title = "과열 차단 임계 온도",
+                    title = stringResource(R.string.settings_thermal_limit),
                     valueText = String.format(Locale.US, "%.0f°C", s.maxBatteryTempC),
                     onDecrement = {
                         onUpdateSettings { it.copy(maxBatteryTempC = (it.maxBatteryTempC - 1f).coerceAtLeast(38f)) }
@@ -267,13 +346,13 @@ fun SettingsScreen(
                     },
                 )
                 ToggleRow(
-                    title = "저배터리 보호 차단 (HTTP 503)",
-                    subtitle = "충전 중이 아닐 때 지정 잔량 이하에서 신규 요청 차단",
+                    title = stringResource(R.string.settings_battery_guard_title),
+                    subtitle = stringResource(R.string.settings_battery_guard_subtitle),
                     checked = s.enableBatteryGuard,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableBatteryGuard = v) } },
                 )
                 StepperRow(
-                    title = "최소 배터리 잔량",
+                    title = stringResource(R.string.settings_min_battery),
                     valueText = "${s.minBatteryPercent}%",
                     onDecrement = {
                         onUpdateSettings { it.copy(minBatteryPercent = (it.minBatteryPercent - 5).coerceAtLeast(5)) }
@@ -291,8 +370,8 @@ fun SettingsScreen(
             val shizukuReady = shizuku.availability == ShizukuAvailability.READY ||
                 shizuku.availability == ShizukuAvailability.BOOST_ACTIVE
             SettingsCard(
-                title = "Shizuku 터보 최적화 (조건부 선택 기능)",
-                subtitle = "Shizuku 미설치 시에도 앱은 100% 정상 작동하며, 사용 가능할 때만 Doze 화이트리스트·Active Standby·모델 로드 전 RAM 확보를 제공합니다.",
+                title = stringResource(R.string.settings_shizuku_title),
+                subtitle = stringResource(R.string.settings_shizuku_subtitle),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -308,12 +387,12 @@ fun SettingsScreen(
                         Column {
                             Text(
                                 text = when (shizuku.availability) {
-                                    ShizukuAvailability.BOOST_ACTIVE -> "Shizuku 터보 활성 중"
-                                    ShizukuAvailability.READY -> "Shizuku 연결 준비됨"
-                                    ShizukuAvailability.PERMISSION_REQUIRED -> "Shizuku 권한 승인 필요"
-                                    ShizukuAvailability.SERVICE_NOT_RUNNING -> "Shizuku 서비스 중지됨"
-                                    ShizukuAvailability.NOT_INSTALLED -> "Shizuku 미설치 (선택 사항)"
-                                    ShizukuAvailability.ERROR -> "Shizuku 연결 오류"
+                                    ShizukuAvailability.BOOST_ACTIVE -> stringResource(R.string.settings_shizuku_status_active)
+                                    ShizukuAvailability.READY -> stringResource(R.string.settings_shizuku_status_ready)
+                                    ShizukuAvailability.PERMISSION_REQUIRED -> stringResource(R.string.settings_shizuku_status_perm)
+                                    ShizukuAvailability.SERVICE_NOT_RUNNING -> stringResource(R.string.settings_shizuku_status_stopped)
+                                    ShizukuAvailability.NOT_INSTALLED -> stringResource(R.string.settings_shizuku_status_not_installed)
+                                    ShizukuAvailability.ERROR -> stringResource(R.string.settings_shizuku_status_error)
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
@@ -330,11 +409,17 @@ fun SettingsScreen(
 
                     if (shizuku.availability == ShizukuAvailability.PERMISSION_REQUIRED) {
                         Button(onClick = onRequestShizukuPerm, shape = CircleShape) {
-                            Text("권한 요청")
+                            Text(stringResource(R.string.settings_shizuku_btn_request))
                         }
                     } else {
                         ExpressiveStatusBadge(
-                            label = if (shizuku.boostApplied) "BOOST" else if (shizukuReady) "READY" else "OFF",
+                            label = stringResource(
+                                when {
+                                    shizuku.boostApplied -> R.string.settings_shizuku_badge_active
+                                    shizukuReady -> R.string.settings_shizuku_badge_ready
+                                    else -> R.string.settings_shizuku_badge_off
+                                },
+                            ),
                             isActive = shizuku.boostApplied || shizukuReady,
                             activeColor = PocketColors.Emerald,
                         )
@@ -342,8 +427,8 @@ fun SettingsScreen(
                 }
 
                 ToggleRow(
-                    title = "Shizuku 터보 부스트 활성화",
-                    subtitle = "deviceidle 화이트리스트 + Active Standby + AppOps 백그라운드 허용",
+                    title = stringResource(R.string.settings_shizuku_enable_title),
+                    subtitle = stringResource(R.string.settings_shizuku_enable_subtitle),
                     checked = s.enableShizukuTurbo,
                     onCheckedChange = { enabled ->
                         onUpdateSettings { it.copy(enableShizukuTurbo = enabled) }
@@ -351,14 +436,14 @@ fun SettingsScreen(
                     },
                 )
                 ToggleRow(
-                    title = "대형 모델 로드 전 자동 RAM 정리 (am kill-all)",
-                    subtitle = "3B~4B GGUF 로드 직전 캐시된 백그라운드 앱을 정리해 페이지폴트 최소화",
+                    title = stringResource(R.string.settings_shizuku_reclaim_title),
+                    subtitle = stringResource(R.string.settings_shizuku_reclaim_subtitle),
                     checked = s.shizukuPreLoadRamReclaim,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(shizukuPreLoadRamReclaim = v) } },
                 )
                 ToggleRow(
-                    title = "Fixed Performance Mode (실험적 · 발열 주의)",
-                    subtitle = "Power HAL 고정 고성능 클럭 요청 (서버 중지 시 자동 복원)",
+                    title = stringResource(R.string.settings_shizuku_fixed_perf_title),
+                    subtitle = stringResource(R.string.settings_shizuku_fixed_perf_subtitle),
                     checked = s.shizukuFixedPerfMode,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(shizukuFixedPerfMode = v) } },
                 )
@@ -373,9 +458,12 @@ fun SettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (shizuku.lastReclaimedMb > 0) {
-                                "지금 백그라운드 RAM 확보 (최근 +${shizuku.lastReclaimedMb} MB)"
+                                stringResource(
+                                    R.string.settings_shizuku_btn_reclaim_recent,
+                                    shizuku.lastReclaimedMb,
+                                )
                             } else {
-                                "지금 백그라운드 RAM 확보 (am kill-all)"
+                                stringResource(R.string.settings_shizuku_btn_reclaim)
                             },
                             fontWeight = FontWeight.Bold,
                         )
@@ -387,12 +475,15 @@ fun SettingsScreen(
         // 5. Network, Ollama/OpenAI API & Security
         item {
             SettingsCard(
-                title = "네트워크 · Ollama/OpenAI API · 보안",
-                subtitle = "기본 포트 11434 (Ollama 표준) · LAN/로컬 바인딩 및 API 키 보호",
+                title = stringResource(R.string.settings_network_title),
+                subtitle = stringResource(R.string.settings_network_subtitle),
             ) {
                 ChipSelectionRow(
-                    title = "바인드 호스트",
-                    options = listOf("0.0.0.0" to "0.0.0.0 (LAN 공유)", "127.0.0.1" to "127.0.0.1 (로컬 전용)"),
+                    title = stringResource(R.string.settings_bind_host),
+                    options = listOf(
+                        "0.0.0.0" to stringResource(R.string.settings_host_lan),
+                        "127.0.0.1" to stringResource(R.string.settings_host_local),
+                    ),
                     selected = s.host,
                     onSelect = { h -> onUpdateSettings { it.copy(host = h) } },
                 )
@@ -411,7 +502,7 @@ fun SettingsScreen(
                                 onUpdateSettings { it.copy(port = valid) }
                             }
                         },
-                        label = { Text("포트 (1024-65535)") },
+                        label = { Text(stringResource(R.string.settings_port_label)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -436,26 +527,26 @@ fun SettingsScreen(
                 }
 
                 ToggleRow(
-                    title = "OpenAI 호환 API (/v1/*) 활성화",
-                    subtitle = "Ollama 기본 엔드포인트와 함께 /v1/chat/completions 등 동시 제공",
+                    title = stringResource(R.string.settings_openai_compat_title),
+                    subtitle = stringResource(R.string.settings_openai_compat_subtitle),
                     checked = s.allowOpenAiCompat,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(allowOpenAiCompat = v) } },
                 )
                 ToggleRow(
-                    title = "CORS 전체 허용 (*)",
-                    subtitle = "Open WebUI 등 브라우저 기반 클라이언트에서 직접 호출 허용",
+                    title = stringResource(R.string.settings_cors_title),
+                    subtitle = stringResource(R.string.settings_cors_subtitle),
                     checked = s.allowCorsAll,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(allowCorsAll = v) } },
                 )
                 ToggleRow(
-                    title = "mDNS LAN 자동 탐색 (_ollama._tcp)",
-                    subtitle = "같은 Wi-Fi 네트워크에서 PocketLLMAPI 서버 자동 광고",
+                    title = stringResource(R.string.settings_mdns_title),
+                    subtitle = stringResource(R.string.settings_mdns_subtitle),
                     checked = s.enableMdns,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableMdns = v) } },
                 )
                 ToggleRow(
-                    title = "Bearer API 키 인증 요구",
-                    subtitle = "활성화 시 모든 /api/* 및 /v1/* 요청에 Authorization 헤더 필수",
+                    title = stringResource(R.string.settings_auth_title),
+                    subtitle = stringResource(R.string.settings_auth_subtitle),
                     checked = s.requireAuth,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(requireAuth = v) } },
                 )
@@ -481,26 +572,37 @@ fun SettingsScreen(
                         IconButton(onClick = { showApiKey = !showApiKey }) {
                             Icon(
                                 imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "키 표시 전환",
+                                contentDescription = stringResource(R.string.cd_toggle_key_visibility),
                             )
                         }
                         IconButton(onClick = { onCopyText(s.apiKey) }) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "키 복사")
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = stringResource(R.string.cd_copy_key),
+                            )
                         }
                         IconButton(onClick = onRegenerateKey) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "키 재생성")
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.cd_regenerate_key),
+                            )
                         }
                     }
                 }
 
                 ChipSelectionRow(
-                    title = "분당 요청 제한 (RPM)",
-                    options = listOf(0 to "무제한", 60 to "60", 120 to "120", 300 to "300"),
+                    title = stringResource(R.string.settings_rpm_title),
+                    options = listOf(
+                        0 to stringResource(R.string.settings_rpm_unlimited),
+                        60 to "60",
+                        120 to "120",
+                        300 to "300",
+                    ),
                     selected = s.rateLimitRpm,
                     onSelect = { v -> onUpdateSettings { it.copy(rateLimitRpm = v) } },
                 )
                 ChipSelectionRow(
-                    title = "최대 대기열 크기",
+                    title = stringResource(R.string.settings_queue_title),
                     options = listOf(4 to "4", 8 to "8", 16 to "16"),
                     selected = s.maxQueueSize,
                     onSelect = { v -> onUpdateSettings { it.copy(maxQueueSize = v) } },
@@ -511,12 +613,12 @@ fun SettingsScreen(
         // 6. Material 3 Expressive Appearance
         item {
             SettingsCard(
-                title = "Material 3 Expressive 외관",
-                subtitle = "2026 M3E 스프링 모션 및 Android 12+ 다이나믹 컬러",
+                title = stringResource(R.string.settings_appearance_title),
+                subtitle = stringResource(R.string.settings_appearance_subtitle),
             ) {
                 ToggleRow(
-                    title = "Dynamic Color (바탕화면 색상 연동)",
-                    subtitle = "끄면 PocketLLMAPI 전용 Electric Cyan · Ultraviolet 팔레트를 사용합니다",
+                    title = stringResource(R.string.settings_dynamic_color_title),
+                    subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
                     checked = s.useDynamicColor,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(useDynamicColor = v) } },
                 )
@@ -612,11 +714,11 @@ private fun StepperRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FilledTonalIconButton(onClick = onDecrement, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.Remove, contentDescription = "감소", modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(18.dp))
             }
             Text(text = valueText, style = PocketMonoStyle, fontWeight = FontWeight.Bold)
             FilledTonalIconButton(onClick = onIncrement, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.Add, contentDescription = "증가", modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }
     }

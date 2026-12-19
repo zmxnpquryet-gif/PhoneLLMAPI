@@ -51,6 +51,8 @@ import java.security.SecureRandom
  * @property shizukuFixedPerfMode hold the CPU cluster in a fixed high-performance frequency mode.
  * @property selectedModelId model the user wants active after (re)starting the server.
  * @property useDynamicColor use Material 3 dynamic color theming.
+ * @property appLanguageTag BCP-47 tag of the selected app language; empty string follows the
+ * system language.
  */
 data class AppSettings(
     val host: String = "0.0.0.0",
@@ -86,6 +88,7 @@ data class AppSettings(
     val shizukuFixedPerfMode: Boolean = false,
     val selectedModelId: String = "pocketllm-diagnostic:latest",
     val useDynamicColor: Boolean = true,
+    val appLanguageTag: String = "",
 )
 
 /**
@@ -301,6 +304,7 @@ class SettingsRepository(context: Context) {
         selectedModelId = p.getString(KEY_SELECTED_MODEL_ID, AppSettings().selectedModelId)
             ?: AppSettings().selectedModelId,
         useDynamicColor = p.getBoolean(KEY_USE_DYNAMIC_COLOR, AppSettings().useDynamicColor),
+        appLanguageTag = p.getString(KEY_APP_LANGUAGE, AppSettings().appLanguageTag) ?: "",
     )
 
     /** Writes every field. Using one editor keeps the on-disk snapshot internally consistent. */
@@ -339,6 +343,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_SHIZUKU_FIXED_PERF_MODE, s.shizukuFixedPerfMode)
             .putString(KEY_SELECTED_MODEL_ID, s.selectedModelId)
             .putBoolean(KEY_USE_DYNAMIC_COLOR, s.useDynamicColor)
+            .putString(KEY_APP_LANGUAGE, s.appLanguageTag)
             .apply()
     }
 
@@ -404,5 +409,6 @@ class SettingsRepository(context: Context) {
         const val KEY_SHIZUKU_FIXED_PERF_MODE = "shizuku_fixed_perf_mode"
         const val KEY_SELECTED_MODEL_ID = "selected_model_id"
         const val KEY_USE_DYNAMIC_COLOR = "use_dynamic_color"
+        const val KEY_APP_LANGUAGE = "app_language_tag"
     }
 }
