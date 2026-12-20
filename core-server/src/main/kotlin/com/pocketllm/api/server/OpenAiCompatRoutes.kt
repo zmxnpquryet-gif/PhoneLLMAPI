@@ -93,6 +93,9 @@ internal fun Route.installOpenAiCompatRoutes(
         }
 
         val req = call.decodeWireBody(ChatCompletionRequest.serializer())
+        if (call.rejectDecisionModelInChat(lifecycle, req.model, logStore, "/v1/chat/completions", isOpenAi = true, startedMs)) {
+            return@post
+        }
         if (req.messages.isEmpty()) {
             call.respondOpenAiError(HttpStatusCode.BadRequest, "messages must not be empty", type = "invalid_request_error")
             return@post
@@ -316,6 +319,9 @@ internal fun Route.installOpenAiCompatRoutes(
         }
 
         val req = call.decodeWireBody(CompletionRequest.serializer())
+        if (call.rejectDecisionModelInChat(lifecycle, req.model, logStore, "/v1/completions", isOpenAi = true, startedMs)) {
+            return@post
+        }
         val promptText = req.prompt?.joinToString(separator = "\n").orEmpty()
         if (!call.checkDeviceGuard(guard, logStore, "POST", "/v1/completions", clientIp, req.model, startedMs, isOpenAi = true)) {
             return@post

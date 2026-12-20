@@ -214,6 +214,8 @@
     <string name="settings_mmap_subtitle">Asigna los pesos GGUF directamente en la memoria virtual para un inicio más rápido</string>
     <string name="settings_big_cores_title">Fijar decodificación en núcleos grandes</string>
     <string name="settings_big_cores_subtitle">Programa la decodificación de tokens en los núcleos Prime/Performance para evitar pausas en los núcleos de eficiencia</string>
+    <string name="settings_gpu_title">Aceleración GPU (Vulkan)</string>
+    <string name="settings_gpu_subtitle">Descarga capas del modelo a la GPU del teléfono. Los dispositivos sin Vulkan vuelven automáticamente a la CPU. Se aplica al cargar el siguiente modelo.</string>
     <string name="settings_ctx_length">Longitud de contexto (n_ctx)</string>
     <string name="settings_batch_size">Tamaño de lote de prefill (n_batch)</string>
     <string name="settings_decode_threads">Hilos de decodificación (0 = automático %1$d)</string>

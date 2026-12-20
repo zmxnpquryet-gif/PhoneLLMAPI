@@ -73,6 +73,8 @@ data class AppSettings(
     val flashAttention: Boolean = true,
     val useMmap: Boolean = true,
     val pinBigCores: Boolean = true,
+    /** Offload model layers to the Vulkan GPU backend when the device exposes one. */
+    val enableGpu: Boolean = true,
     val customDecodeThreads: Int = 0, // 0 = auto from CpuTopologyDetector
     val customPrefillThreads: Int = 0, // 0 = auto
     val enableStrongWakeLock: Boolean = true,
@@ -293,6 +295,7 @@ class SettingsRepository(context: Context) {
         flashAttention = p.getBoolean(KEY_FLASH_ATTENTION, AppSettings().flashAttention),
         useMmap = p.getBoolean(KEY_USE_MMAP, AppSettings().useMmap),
         pinBigCores = p.getBoolean(KEY_PIN_BIG_CORES, AppSettings().pinBigCores),
+        enableGpu = p.getBoolean(KEY_ENABLE_GPU, AppSettings().enableGpu),
         customDecodeThreads = p.getInt(KEY_CUSTOM_DECODE_THREADS, AppSettings().customDecodeThreads),
         customPrefillThreads = p.getInt(KEY_CUSTOM_PREFILL_THREADS, AppSettings().customPrefillThreads),
         enableStrongWakeLock = p.getBoolean(KEY_ENABLE_STRONG_WAKE_LOCK, AppSettings().enableStrongWakeLock),
@@ -341,6 +344,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_FLASH_ATTENTION, s.flashAttention)
             .putBoolean(KEY_USE_MMAP, s.useMmap)
             .putBoolean(KEY_PIN_BIG_CORES, s.pinBigCores)
+            .putBoolean(KEY_ENABLE_GPU, s.enableGpu)
             .putInt(KEY_CUSTOM_DECODE_THREADS, s.customDecodeThreads)
             .putInt(KEY_CUSTOM_PREFILL_THREADS, s.customPrefillThreads)
             .putBoolean(KEY_ENABLE_STRONG_WAKE_LOCK, s.enableStrongWakeLock)
@@ -409,6 +413,7 @@ class SettingsRepository(context: Context) {
         const val KEY_FLASH_ATTENTION = "flash_attention"
         const val KEY_USE_MMAP = "use_mmap"
         const val KEY_PIN_BIG_CORES = "pin_big_cores"
+        const val KEY_ENABLE_GPU = "enable_gpu"
         const val KEY_CUSTOM_DECODE_THREADS = "custom_decode_threads"
         const val KEY_CUSTOM_PREFILL_THREADS = "custom_prefill_threads"
         const val KEY_ENABLE_STRONG_WAKE_LOCK = "enable_strong_wake_lock"

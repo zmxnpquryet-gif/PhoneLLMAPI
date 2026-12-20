@@ -198,6 +198,10 @@ internal fun Route.installOllamaRoutes(
         val cfg = configProvider()
         val keepAliveMs = resolveKeepAlive(req.keepAlive, cfg.defaultKeepAliveMs)
 
+        if (call.rejectDecisionModelInChat(lifecycle, req.model, logStore, "/api/generate", isOpenAi = false, startedMs)) {
+            return@post
+        }
+
         // Official Ollama unload convention: empty prompt + keep_alive == 0
         if (req.prompt.isEmpty() && keepAliveMs == 0L) {
             lifecycle.unloadCurrent()
@@ -397,6 +401,10 @@ internal fun Route.installOllamaRoutes(
         val req = call.decodeWireBody(OllamaChatRequest.serializer())
         val cfg = configProvider()
         val keepAliveMs = resolveKeepAlive(req.keepAlive, cfg.defaultKeepAliveMs)
+
+        if (call.rejectDecisionModelInChat(lifecycle, req.model, logStore, "/api/chat", isOpenAi = false, startedMs)) {
+            return@post
+        }
 
         // Official Ollama unload convention: empty messages + keep_alive == 0
         if (req.messages.isEmpty() && keepAliveMs == 0L) {

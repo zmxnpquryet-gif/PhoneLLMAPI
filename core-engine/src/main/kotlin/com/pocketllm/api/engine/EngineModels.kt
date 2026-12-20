@@ -58,6 +58,8 @@ data class ModelLoadConfig(
     val pinBigCores: Boolean = true,
     val bigCoreMask: Long = 0L,
     val embeddingsEnabled: Boolean = false,
+    /** `0` keeps every layer on the CPU; `> 0` offloads up to that many layers to a GPU. */
+    val gpuLayers: Int = 0,
 )
 
 /** A chat or completion request handed to an [InferenceEngine]. */

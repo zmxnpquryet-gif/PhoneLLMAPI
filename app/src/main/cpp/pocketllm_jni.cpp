@@ -11,6 +11,7 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <android/api-level.h>
 #include <dlfcn.h>
 #include <sched.h>
 
@@ -24,6 +25,7 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "ggml-backend.h"
@@ -525,11 +527,11 @@ size_t utf8CompletePrefixLength(const std::string& buf) {
     return pos;
 }
 
-bool tokenToPiece(const llama_vocab* vocab, llama_token token, std::string& out) {
+bool tokenToPiece(const llama_vocab* vocab, llama_token token, std::string& out, bool special = false) {
     out.clear();
     char stack_buf[256];
     const int32_t n = llama_token_to_piece(vocab, token, stack_buf,
-                                           static_cast<int32_t>(sizeof(stack_buf)), 0, false);
+                                           static_cast<int32_t>(sizeof(stack_buf)), 0, special);
     if (n >= 0) {
         if (n > static_cast<int32_t>(sizeof(stack_buf))) {
             return false;
@@ -546,7 +548,7 @@ bool tokenToPiece(const llama_vocab* vocab, llama_token token, std::string& out)
     }
     out.resize(needed);
     const int32_t written = llama_token_to_piece(vocab, token, out.data(),
-                                                 static_cast<int32_t>(needed), 0, false);
+                                                 static_cast<int32_t>(needed), 0, special);
     if (written < 0 || static_cast<size_t>(written) > needed) {
         out.clear();
         return false;
@@ -806,6 +808,77 @@ bool loadBestAndroidCpuBackend(const std::string& lib_dir) {
     return false;
 }
 
+bool hasGpuDevice() {
+    const size_t count = ggml_backend_dev_count();
+    for (size_t i = 0; i < count; ++i) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        if (dev == nullptr) {
+            continue;
+        }
+        const enum ggml_backend_dev_type type = ggml_backend_dev_type(dev);
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool deviceSupportsVulkan11() {
+    return android_get_device_api_level() >= 29;
+}
+
+// Probes the dynamically loaded Vulkan backend by soname/path. Returns true when at least
+// one GPU device is registered. On devices without Vulkan this simply costs one dlopen.
+bool ensureGpuBackendLoaded(const std::string& lib_dir) {
+    if (!deviceSupportsVulkan11()) {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "ensureGpuBackendLoaded: API level < 29, Vulkan GPU disabled");
+        return false;
+    }
+    if (hasGpuDevice()) {
+        return true;
+    }
+    static std::mutex gpu_mutex;
+    std::lock_guard<std::mutex> lock(gpu_mutex);
+    if (hasGpuDevice()) {
+        return true;
+    }
+
+    static constexpr const char* kGpuCandidates[] = {
+        "libggml-vulkan.so",
+    };
+    std::vector<std::string> prefixes;
+    prefixes.emplace_back("");
+    const std::string self_dir = findSelfLibraryDir();
+    if (!self_dir.empty()) {
+        prefixes.push_back(self_dir);
+    }
+    if (!lib_dir.empty() && lib_dir != self_dir) {
+        prefixes.push_back(lib_dir);
+    }
+
+    for (const char* name : kGpuCandidates) {
+        for (const std::string& prefix : prefixes) {
+            const std::string path = prefix.empty() ? std::string(name) : (prefix + "/" + name);
+            dlerror();
+            void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (handle == nullptr) {
+                continue;
+            }
+            dlclose(handle);
+            ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
+            if (reg != nullptr && hasGpuDevice()) {
+                __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                    "ensureGpuBackendLoaded: loaded %s", path.c_str());
+                return true;
+            }
+        }
+    }
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "ensureGpuBackendLoaded: no Vulkan backend available");
+    return false;
+}
+
 void ensureGgmlBackendsLoaded(const std::string& lib_dir) {
     static std::mutex init_mutex;
     static std::once_flag backend_once;
@@ -940,6 +1013,7 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeInitBackend)(JNIEnv* env, jobject /*thiz
 
     const std::string lib_dir = jstringToUtf8(env, nativeLibDir);
     ensureGgmlBackendsLoaded(lib_dir);
+    ensureGpuBackendLoaded(lib_dir);
 
     const size_t devices = ggml_backend_dev_count();
     if (devices == 0) {
@@ -962,7 +1036,7 @@ JNIEXPORT jstring JNICALL JNI_FN(nativeGetBackendInfo)(JNIEnv* env, jobject /*th
 JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     JNIEnv* env, jobject /*thiz*/, jstring path, jint n_ctx, jint n_batch, jint n_ubatch,
     jint decode_threads, jint prefill_threads, jint kv_cache_type, jboolean flash_attn,
-    jboolean use_mmap, jlong big_core_mask, jboolean embeddings_enabled) {
+    jboolean use_mmap, jlong big_core_mask, jboolean embeddings_enabled, jint gpu_layers) {
     if (path == nullptr) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "nativeLoadModel: null path");
         return 0;
@@ -975,10 +1049,16 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
 
     installLogCallback();
     ensureGgmlBackendsLoaded("");
+    if (gpu_layers != 0) {
+        ensureGpuBackendLoaded("");
+    }
 
     llama_model_params model_params = llama_model_default_params();
     model_params.load_mode = use_mmap ? LLAMA_LOAD_MODE_AUTO : LLAMA_LOAD_MODE_NONE;
-    model_params.n_gpu_layers = 0;
+    model_params.split_mode = LLAMA_SPLIT_MODE_NONE;
+    const bool gpu_available = gpu_layers != 0 && deviceSupportsVulkan11() && hasGpuDevice();
+    const int32_t effective_gpu_layers = gpu_available ? gpu_layers : 0;
+    model_params.n_gpu_layers = effective_gpu_layers;
     model_params.use_extra_bufts = true; // enables runtime weight repacking when available
 
     const int64_t load_start = nowNs();
@@ -1078,6 +1158,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
         ctx_params.n_threads = req_decode_threads;
         ctx_params.n_threads_batch = req_prefill_threads;
         ctx_params.embeddings = session->embeddings_enabled;
+        ctx_params.offload_kqv = effective_gpu_layers != 0;
         if (is_marker_decision) {
             ctx_params.pooling_type = LLAMA_POOLING_TYPE_NONE;
         }
@@ -1129,11 +1210,11 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     __android_log_print(
         ANDROID_LOG_INFO, kLogTag,
         "nativeLoadModel: loaded %s in %.1f ms (n_ctx=%d, n_batch=%u, n_ubatch=%u, "
-        "n_threads=%d/%d, kv_type=%d, flash_attn=%d, mmap=%d)",
+        "n_threads=%d/%d, kv_type=%d, flash_attn=%d, mmap=%d, gpu_layers=%d)",
         model_path.c_str(), static_cast<double>(load_end - load_start) / 1.0e6,
         session->n_ctx, session->n_batch, session->n_ubatch, req_decode_threads,
         req_prefill_threads, static_cast<int>(used_kv), static_cast<int>(used_fa),
-        use_mmap == JNI_TRUE ? 1 : 0);
+        use_mmap == JNI_TRUE ? 1 : 0, static_cast<int>(effective_gpu_layers));
 
     return static_cast<jlong>(reinterpret_cast<uintptr_t>(session));
 }
@@ -1665,6 +1746,25 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
     const size_t tag_window_cap =
         std::max<size_t>(64, std::max(think_start_tag.size(), think_end_tag.size()) * 2 + 8);
 
+    // Thinking markers are often CONTROL tokens (for example Qwen's </think>). The normal
+    // detokenizer drops CONTROL tokens, which would leave the Kotlin parser stuck in thinking
+    // mode. Preserve only the control tokens that belong to the configured thinking tags.
+    std::unordered_set<llama_token> preserved_special_tokens;
+    auto collectPreservedTagTokens = [&](const std::string& tag) {
+        std::vector<llama_token> tag_tokens;
+        if (!tokenizeUtf8(vocab, tag, false, true, tag_tokens)) {
+            return;
+        }
+        for (llama_token t : tag_tokens) {
+            std::string normal_piece;
+            if (!tokenToPiece(vocab, t, normal_piece) || normal_piece.empty()) {
+                preserved_special_tokens.insert(t);
+            }
+        }
+    };
+    collectPreservedTagTokens(think_start_tag);
+    collectPreservedTagTokens(think_end_tag);
+
     if (chain != nullptr) {
         for (int32_t step = 0; step < max_tokens; ++step) {
             if (session->cancel_flag.load(std::memory_order_acquire)) {
@@ -1689,6 +1789,12 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
             if (!tokenToPiece(vocab, id, piece)) {
                 failed = true;
                 break;
+            }
+            if (piece.empty() && preserved_special_tokens.count(id) != 0) {
+                if (!tokenToPiece(vocab, id, piece, true)) {
+                    failed = true;
+                    break;
+                }
             }
             ++completion_tokens;
 

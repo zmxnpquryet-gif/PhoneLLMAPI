@@ -89,7 +89,12 @@ class LlamaCppEngine(
         val loadedAt = clock()
         val loadStartNs = System.nanoTime()
         val (handle, metadata) = withContext(ioDispatcher) {
-            val newHandle = bridge.loadModel(path, config)
+            var newHandle = bridge.loadModel(path, config)
+            if (newHandle == INVALID_HANDLE && config.gpuLayers != 0) {
+                // The device rejected the Vulkan offload (driver, memory, or missing GPU
+                // backend). Retry the same model on the CPU before reporting a load failure.
+                newHandle = bridge.loadModel(path, config.copy(gpuLayers = 0))
+            }
             if (newHandle == INVALID_HANDLE) {
                 throw IllegalStateException("Native llama.cpp loader returned an invalid handle for '${descriptor.id}'")
             }

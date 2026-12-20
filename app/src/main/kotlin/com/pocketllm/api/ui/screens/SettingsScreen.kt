@@ -249,6 +249,12 @@ fun SettingsScreen(
                     checked = s.pinBigCores,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(pinBigCores = v) } },
                 )
+                ToggleRow(
+                    title = stringResource(R.string.settings_gpu_title),
+                    subtitle = stringResource(R.string.settings_gpu_subtitle),
+                    checked = s.enableGpu,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableGpu = v) } },
+                )
 
                 HorizontalDivider()
 

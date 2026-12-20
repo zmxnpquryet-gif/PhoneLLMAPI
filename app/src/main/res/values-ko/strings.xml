@@ -214,6 +214,8 @@
     <string name="settings_mmap_subtitle">GGUF 가중치를 가상 메모리에 직접 매핑해 시작을 빠르게 합니다</string>
     <string name="settings_big_cores_title">빅 코어에 디코드 고정</string>
     <string name="settings_big_cores_subtitle">토큰 디코드를 Prime/Performance 코어에 배치해 효율 코어의 지연을 방지합니다</string>
+    <string name="settings_gpu_title">GPU 가속 (Vulkan)</string>
+    <string name="settings_gpu_subtitle">모델 레이어를 GPU로 오프로드합니다. Vulkan 미지원 기기는 CPU로 자동 폴백합니다. 다음 모델 로드부터 적용됩니다.</string>
     <string name="settings_ctx_length">컨텍스트 길이 (n_ctx)</string>
     <string name="settings_batch_size">프리필 배치 크기 (n_batch)</string>
     <string name="settings_decode_threads">디코드 스레드 (0 = 자동 %1$d)</string>

@@ -1,6 +1,7 @@
 package com.pocketllm.api.server
 
 import com.pocketllm.api.engine.DIAGNOSTIC_MODEL_ID
+import com.pocketllm.api.engine.ModelDescriptor
 import com.pocketllm.api.engine.ModelLifecycleManager
 import com.pocketllm.api.protocol.ProtocolJson
 import com.pocketllm.api.protocol.ollama.OllamaChatResponse
@@ -423,6 +424,53 @@ class ServerIntegrationTest {
             setBody(sysOneBody)
         }
         assertEquals(HttpStatusCode.OK, sysOneAlias.status)
+
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun `System One decision models are rejected by chat and text generation endpoints`() = testApplication {
+        val lifecycle = createLifecycle()
+        val logStore = RequestLogStore()
+        val decisionModel = ModelDescriptor(
+            id = "d1:3b",
+            displayName = "LiquidAI d1-3B",
+            filePath = "/tmp/decision.gguf",
+            sizeBytes = 0L,
+            digest = "sha256:decision",
+            modifiedAtIso = "2026-12-19T00:00:00Z",
+            isDecisionModel = true,
+        )
+        lifecycle.registerModels(listOf(decisionModel))
+        application {
+            configurePocketLlmApi(
+                lifecycle = lifecycle,
+                configProvider = { ServerConfig(requireAuth = false) },
+                logStore = logStore,
+            )
+        }
+
+        val ollamaChat = client.post("/api/chat") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("""{"model":"d1:3b","messages":[{"role":"user","content":"Hi"}],"stream":false}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, ollamaChat.status)
+        assertTrue(ollamaChat.bodyAsText().contains("systemone"))
+
+        val ollamaGenerate = client.post("/api/generate") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("""{"model":"d1:3b","prompt":"Hi","stream":false}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, ollamaGenerate.status)
+
+        val openAi = client.post("/v1/chat/completions") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("""{"model":"d1:3b","messages":[{"role":"user","content":"Hi"}]}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, openAi.status)
+        val openAiBody = openAi.bodyAsText()
+        assertTrue(openAiBody.contains("decision_model_chat_unsupported"))
+        assertTrue(openAiBody.contains("systemone"))
 
         lifecycle.shutdown()
     }

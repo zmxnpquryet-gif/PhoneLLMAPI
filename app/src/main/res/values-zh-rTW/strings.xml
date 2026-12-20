@@ -214,6 +214,8 @@
     <string name="settings_mmap_subtitle">將 GGUF 權重直接映射到虛擬記憶體，加快啟動速度</string>
     <string name="settings_big_cores_title">將解碼固定在大核心</string>
     <string name="settings_big_cores_subtitle">將 Token 解碼安排在 Prime/效能核心，避免效率核心的停滯</string>
+    <string name="settings_gpu_title">GPU 加速（Vulkan）</string>
+    <string name="settings_gpu_subtitle">將模型層卸載到手機 GPU。不支援 Vulkan 的裝置會自動回退到 CPU。下次載入模型時生效。</string>
     <string name="settings_ctx_length">上下文長度（n_ctx）</string>
     <string name="settings_batch_size">預填充批次大小（n_batch）</string>
     <string name="settings_decode_threads">解碼執行緒（0 = 自動 %1$d）</string>

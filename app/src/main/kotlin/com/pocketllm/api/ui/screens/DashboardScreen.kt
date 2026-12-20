@@ -425,6 +425,7 @@ fun DashboardScreen(
                         MiniPill("Ollama /api/*")
                         if (state.settings.allowOpenAiCompat) MiniPill("OpenAI /v1/*")
                         MiniPill("System One /v1/systemone")
+                        if (state.settings.enableGpu) MiniPill("GPU (Vulkan)")
                         if (state.networkInfo.tailscaleIp != null) MiniPill("Tailscale")
                         if (state.mdnsActive) MiniPill("mDNS _ollama._tcp")
                         if (state.wakeLockStatus.cpuWakeLockHeld) MiniPill("CPU WakeLock")

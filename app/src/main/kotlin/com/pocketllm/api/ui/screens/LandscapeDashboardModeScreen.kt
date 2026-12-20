@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,8 +50,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalConfiguration
 import com.pocketllm.api.R
 import com.pocketllm.api.server.ApiRequestLog
 import com.pocketllm.api.server.ServerState
@@ -77,6 +80,8 @@ fun LandscapeDashboardModeScreen(
     val isRunning = state.serverState is ServerState.Running
     val logListState = rememberLazyListState()
     val latestLogId = state.requestLogs.firstOrNull()?.id
+    val compact = LocalConfiguration.current.screenHeightDp < 480
+    val veryCompact = LocalConfiguration.current.screenHeightDp < 400
 
     LaunchedEffect(latestLogId) {
         if (latestLogId != null) {
@@ -95,6 +100,10 @@ fun LandscapeDashboardModeScreen(
         ?.let { "http://$it:${state.settings.port}" }
         ?.takeIf { it != baseUrl }
 
+    val selectedDescriptor = loaded?.descriptor ?: state.installedModels.firstOrNull {
+        it.id.equals(state.settings.selectedModelId, ignoreCase = true)
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -103,8 +112,8 @@ fun LandscapeDashboardModeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
         ) {
             // Minimal Header Bar: Live Status + Endpoints + Exit Button
             Row(
@@ -193,14 +202,14 @@ fun LandscapeDashboardModeScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
             ) {
                 // LEFT COLUMN: Model (top) + System Metrics (bottom)
                 Column(
                     modifier = Modifier
                         .weight(0.46f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
                 ) {
                     // 1. Model Panel
                     Surface(
@@ -209,8 +218,8 @@ fun LandscapeDashboardModeScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(if (compact) 10.dp else 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -229,7 +238,11 @@ fun LandscapeDashboardModeScreen(
                                     )
                                     Text(
                                         text = stringResource(R.string.dashboard_mode_section_model),
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = if (compact) {
+                                            MaterialTheme.typography.labelMedium
+                                        } else {
+                                            MaterialTheme.typography.labelLarge
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -262,27 +275,29 @@ fun LandscapeDashboardModeScreen(
                                 }
                             }
 
-                            val modelTitle = loaded?.descriptor?.displayName
-                                ?: state.installedModels.firstOrNull {
-                                    it.id.equals(state.settings.selectedModelId, ignoreCase = true)
-                                }?.displayName
-                                ?: state.settings.selectedModelId
-                            val modelId = loaded?.descriptor?.id ?: state.settings.selectedModelId
+                            val modelTitle = selectedDescriptor?.displayName ?: state.settings.selectedModelId
+                            val modelId = selectedDescriptor?.id ?: state.settings.selectedModelId
 
                             Text(
                                 text = modelTitle,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = if (compact) {
+                                    MaterialTheme.typography.titleSmall
+                                } else {
+                                    MaterialTheme.typography.titleMedium
+                                },
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = modelId,
-                                style = PocketMonoStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (!veryCompact) {
+                                Text(
+                                    text = modelId,
+                                    style = PocketMonoStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
 
                             AnimatedVisibility(visible = state.isModelLoading) {
                                 LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -296,10 +311,11 @@ fun LandscapeDashboardModeScreen(
                                 val kv = loaded?.config?.kvCacheType?.name ?: state.settings.kvCacheType.name
                                 CompactSpecPill("CTX $ctx")
                                 CompactSpecPill("KV $kv")
+                                if (state.settings.enableGpu) CompactSpecPill("GPU")
                                 if (loaded != null) {
                                     CompactSpecPill("Cache ${loaded.kvCacheTokens}")
                                 }
-                                if (loaded?.descriptor?.isDecisionModel == true) {
+                                if (selectedDescriptor?.isDecisionModel == true) {
                                     CompactSpecPill("System One")
                                 } else {
                                     val thinkLabel = if (state.settings.defaultThinkingEnabled) {
@@ -325,8 +341,8 @@ fun LandscapeDashboardModeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(if (compact) 10.dp else 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -335,7 +351,11 @@ fun LandscapeDashboardModeScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.dashboard_mode_section_metrics),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = if (compact) {
+                                        MaterialTheme.typography.labelMedium
+                                    } else {
+                                        MaterialTheme.typography.labelLarge
+                                    },
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.secondary,
                                 )
@@ -352,7 +372,7 @@ fun LandscapeDashboardModeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
                             ) {
                                 CompactMetricBox(
                                     icon = Icons.Rounded.Speed,
@@ -373,7 +393,7 @@ fun LandscapeDashboardModeScreen(
                                 CompactMetricBox(
                                     icon = Icons.Rounded.Memory,
                                     label = stringResource(R.string.dashboard_metric_ram_title),
-                                    value = String.format(Locale.US, "%.1f / %.0f GB", availGb, totalGb),
+                                    value = String.format(Locale.US, "%.1f/%.1f GB", availGb, totalGb),
                                     detail = "KV ${state.serverMetrics.totalKvReusedTokens} tok",
                                     progress = usedRamFraction,
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -388,7 +408,7 @@ fun LandscapeDashboardModeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
                             ) {
                                 CompactMetricBox(
                                     icon = if (health.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.DeviceThermostat,
@@ -547,51 +567,92 @@ private fun CompactMetricBox(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = containerColor,
         contentColor = contentColor,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(14.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                maxLines = 1,
-                softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 20.sp, stepSize = 1.sp),
-            )
-            if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress },
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val tight = maxHeight < 76.dp
+            val showDetail = maxHeight >= 58.dp
+            val showProgress = progress != null && maxHeight >= 46.dp
+            val horizontalPadding = 8.dp
+            val verticalPadding = if (tight) 5.dp else 7.dp
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                )
+                        .fillMaxSize()
+                        .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+                        .padding(bottom = if (showProgress) 3.dp else 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (tight) 1.dp else 2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(if (tight) 12.dp else 14.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = if (tight) 10.sp else 11.sp,
+                                lineHeight = if (tight) 11.sp else 12.sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = value,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Black,
+                                lineHeight = 1.05.em,
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            autoSize = TextAutoSize.StepBased(
+                                minFontSize = 9.sp,
+                                maxFontSize = 18.sp,
+                                stepSize = 0.5.sp,
+                            ),
+                        )
+                    }
+
+                    if (showDetail) {
+                        Text(
+                            text = detail,
+                            style = PocketMonoStyle.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                            color = contentColor.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (showProgress) {
+                    LinearProgressIndicator(
+                        progress = { progress ?: 0f },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPadding)
+                            .height(3.dp)
+                            .clip(CircleShape),
+                        trackColor = contentColor.copy(alpha = 0.20f),
+                        color = contentColor,
+                    )
+                }
             }
-            Text(
-                text = detail,
-                style = PocketMonoStyle.copy(fontSize = 10.sp),
-                color = contentColor.copy(alpha = 0.8f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

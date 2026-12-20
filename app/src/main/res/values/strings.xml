@@ -214,6 +214,8 @@
     <string name="settings_mmap_subtitle">Maps GGUF weights directly into virtual memory for faster startup</string>
     <string name="settings_big_cores_title">Pin Decode to Big Cores</string>
     <string name="settings_big_cores_subtitle">Schedules token decode on Prime/Performance cores to avoid efficiency-core stalls</string>
+    <string name="settings_gpu_title">GPU Acceleration (Vulkan)</string>
+    <string name="settings_gpu_subtitle">Offloads model layers to the phone GPU. Devices without Vulkan automatically fall back to CPU. Applies on the next model load.</string>
     <string name="settings_ctx_length">Context Length (n_ctx)</string>
     <string name="settings_batch_size">Prefill Batch Size (n_batch)</string>
     <string name="settings_decode_threads">Decode Threads (0 = Auto %1$d)</string>

@@ -58,6 +58,7 @@ class NativeLlamaBridge : LlamaBridge {
                 useMmap = config.useMmap,
                 bigCoreMask = bigCoreMask,
                 embeddingsEnabled = config.embeddingsEnabled,
+                gpuLayers = config.gpuLayers,
             )
         } catch (_: Throwable) {
             0L
@@ -290,6 +291,7 @@ class NativeLlamaBridge : LlamaBridge {
         useMmap: Boolean,
         bigCoreMask: Long,
         embeddingsEnabled: Boolean,
+        gpuLayers: Int,
     ): Long
 
     private external fun nativeUnloadModel(handle: Long)

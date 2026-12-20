@@ -30,6 +30,36 @@ set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
 # Runtime weight repacking (Q4_0 -> Q4_0_4_4/8_8) for faster prompt prefill.
 set(GGML_CPU_REPACK ON CACHE BOOL "" FORCE)
 
+# Vulkan GPU backend. Android's NDK exposes libvulkan.so; the Vulkan backend is
+# built as a dynamically loaded ggml module so unsupported devices can fall
+# back to CPU without loading it.
+set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+set(GGML_VULKAN_CHECK_RESULTS OFF CACHE BOOL "" FORCE)
+set(GGML_VULKAN_VALIDATE OFF CACHE BOOL "" FORCE)
+
+# The Vulkan backend calls Vulkan 1.1 entry points such as
+# vkGetPhysicalDeviceFeatures2. Android only exposes them in libvulkan from
+# API 29 onward, while the app still supports API 26. Link against the API 29
+# stub and load the backend dynamically; devices without Vulkan 1.1 simply
+# fail the dlopen and fall back to CPU.
+if (ANDROID AND CMAKE_SYSROOT AND CMAKE_ANDROID_ARCH_ABI)
+    if (CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+        set(_vulkan_triple "aarch64-linux-android")
+    elseif (CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
+        set(_vulkan_triple "arm-linux-androideabi")
+    elseif (CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
+        set(_vulkan_triple "x86_64-linux-android")
+    elseif (CMAKE_ANDROID_ARCH_ABI STREQUAL "x86")
+        set(_vulkan_triple "i686-linux-android")
+    endif()
+    if (_vulkan_triple)
+        set(_vulkan_api29_lib "${CMAKE_SYSROOT}/usr/lib/${_vulkan_triple}/29/libvulkan.so")
+        if (EXISTS "${_vulkan_api29_lib}")
+            set(Vulkan_LIBRARY "${_vulkan_api29_lib}" CACHE FILEPATH "" FORCE)
+        endif()
+    endif()
+endif()
+
 # KleidiAI is fetched from the network at configure time; keep it disabled so
 # the NDK build stays fully offline/hermetic. All ARM SIMD variants above are
 # still built.
@@ -63,7 +93,34 @@ set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
+# The NDK ships vulkan.h but not the Vulkan-Hpp C++ headers required by the
+# ggml-vulkan backend. Fetch the matching Khronos header set (pinned by SHA-256).
+if (GGML_VULKAN)
+    set(_vulkan_headers_version "1.3.275")
+    set(_vulkan_headers_archive "${CMAKE_BINARY_DIR}/vulkan-headers-${_vulkan_headers_version}.tar.gz")
+    set(_vulkan_headers_root "${CMAKE_BINARY_DIR}/vulkan-headers")
+    set(_vulkan_headers_include
+        "${_vulkan_headers_root}/Vulkan-Headers-${_vulkan_headers_version}/include")
+    if (NOT EXISTS "${_vulkan_headers_include}/vulkan/vulkan.hpp")
+        file(DOWNLOAD
+            "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v${_vulkan_headers_version}.tar.gz"
+            "${_vulkan_headers_archive}"
+            TLS_VERIFY ON
+            EXPECTED_HASH SHA256=7161da645dbd33fd4ea61eec08e0d77389a640010acbf4afc00234f84df9b314
+            STATUS _vulkan_headers_status)
+        list(GET _vulkan_headers_status 0 _vulkan_headers_result)
+        if (NOT _vulkan_headers_result EQUAL 0)
+            message(FATAL_ERROR "Failed to download Vulkan-Headers ${_vulkan_headers_version}")
+        endif()
+        file(ARCHIVE_EXTRACT INPUT "${_vulkan_headers_archive}" DESTINATION "${_vulkan_headers_root}")
+    endif()
+endif()
+
 add_subdirectory(${LLAMA_SRC} ${CMAKE_BINARY_DIR}/llama.cpp)
+
+if (TARGET ggml-vulkan AND _vulkan_headers_include)
+    target_include_directories(ggml-vulkan PRIVATE "${_vulkan_headers_include}")
+endif()
 
 # With GGML_BACKEND_DL the CPU backend modules are MODULE libraries whose
 # default output directory is ${CMAKE_BINARY_DIR}/bin (llama.cpp's run-time
@@ -85,7 +142,14 @@ if (ANDROID AND CMAKE_LIBRARY_OUTPUT_DIRECTORY)
                     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
             endif()
         endif()
-    endforeach()
+endforeach()
+endif()
+
+# Package the dynamically loaded Vulkan backend next to the CPU backend modules.
+if (ANDROID AND CMAKE_LIBRARY_OUTPUT_DIRECTORY AND TARGET ggml-vulkan)
+    set_target_properties(ggml-vulkan PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
 endif()
 
 # ---------------------------------------------------------------------------

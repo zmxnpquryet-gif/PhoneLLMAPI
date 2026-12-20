@@ -214,6 +214,8 @@
     <string name="settings_mmap_subtitle">GGUF の重みを仮想メモリに直接マッピングし、起動を高速化します</string>
     <string name="settings_big_cores_title">デコードを大型コアに固定</string>
     <string name="settings_big_cores_subtitle">トークンのデコードを Prime / Performance コアに割り当て、効率コアによる遅延を防ぎます</string>
+    <string name="settings_gpu_title">GPU アクセラレーション (Vulkan)</string>
+    <string name="settings_gpu_subtitle">モデルレイヤーをスマートフォンの GPU にオフロードします。Vulkan 非対応端末は自動的に CPU にフォールバックします。次回のモデル読み込みから適用されます。</string>
     <string name="settings_ctx_length">コンテキスト長 (n_ctx)</string>
     <string name="settings_batch_size">プリフィルバッチサイズ (n_batch)</string>
     <string name="settings_decode_threads">デコードスレッド数 (0 = 自動 %1$d)</string>

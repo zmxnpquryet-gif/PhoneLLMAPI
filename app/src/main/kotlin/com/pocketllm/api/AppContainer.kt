@@ -182,6 +182,7 @@ class AppContainer(context: Context) {
             pinBigCores = settings.pinBigCores,
             bigCoreMask = if (settings.pinBigCores) cpuTopology.bigCoreMask else 0L,
             embeddingsEnabled = false,
+            gpuLayers = if (settings.enableGpu) 999 else 0,
         )
     }
 
