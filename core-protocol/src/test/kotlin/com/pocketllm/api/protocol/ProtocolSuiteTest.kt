@@ -1388,6 +1388,36 @@ class ProtocolSuiteTest {
     }
 
     @Test
+    fun stopFilterDoesNotSwallowThinkCloseTagAndSplitStillWorks() {
+        val stopFilter = StopSequenceFilter(listOf("<|im_end|>", "<|endoftext|>"))
+        val parser = ThinkingStreamParser(startsInsideThinking = true)
+        val content = StringBuilder()
+        val thinking = StringBuilder()
+        val chunks = listOf(
+            "\n",
+            "</think>",
+            "\n\n",
+            "2 + 1 = 3",
+            "<|im_end|>",
+        )
+        for (chunk in chunks) {
+            val safe = stopFilter.feed(chunk)
+            if (safe.isEmpty()) continue
+            val delta = parser.feed(safe)
+            content.append(delta.content)
+            thinking.append(delta.thinking)
+        }
+        val tail = parser.finish()
+        content.append(tail.content)
+        thinking.append(tail.thinking)
+
+        assertTrue(stopFilter.isStopped)
+        assertTrue(content.toString().contains("2 + 1 = 3"))
+        assertFalse(content.contains("</think>"))
+        assertFalse(thinking.contains("2 + 1 = 3"))
+    }
+
+    @Test
     fun thinkingParserStartsInsideThinkingHandlesCrlfAndUnclosedBlock() {
         val (content, thinking) = runThinkingParser(
             listOf("think</thi", "nk>\r", "\nanswer"),
