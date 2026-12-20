@@ -37,9 +37,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -47,13 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalConfiguration
 import com.pocketllm.api.R
 import com.pocketllm.api.server.ApiRequestLog
 import com.pocketllm.api.server.ServerState
@@ -69,6 +71,10 @@ import java.util.Locale
  *
  * Shows strictly three live operational panes — Active Model, System Metrics, and Live Request
  * Logs — plus a compact header strip with an explicit Exit button.
+ *
+ * Phone landscape keeps the two-column model/metrics + logs layout. Larger tablets switch to a
+ * model/metrics top row with a full-width log pane so the metrics do not stretch into huge,
+ * empty tiles.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -77,11 +83,13 @@ fun LandscapeDashboardModeScreen(
     baseUrl: String,
     onExitDashboardMode: () -> Unit,
 ) {
+    val configuration = LocalConfiguration.current
     val isRunning = state.serverState is ServerState.Running
     val logListState = rememberLazyListState()
     val latestLogId = state.requestLogs.firstOrNull()?.id
-    val compact = LocalConfiguration.current.screenHeightDp < 480
-    val veryCompact = LocalConfiguration.current.screenHeightDp < 400
+    val compact = configuration.screenHeightDp < 480
+    val veryCompact = configuration.screenHeightDp < 400
+    val wide = configuration.screenWidthDp >= 760 && configuration.screenHeightDp >= 520
 
     LaunchedEffect(latestLogId) {
         if (latestLogId != null) {
@@ -90,19 +98,13 @@ fun LandscapeDashboardModeScreen(
     }
 
     val loaded = state.loadedModel
-    val health = state.deviceHealth
-    val availGb = health.availableRamBytes / (1024.0 * 1024.0 * 1024.0)
-    val totalGb = (health.totalRamBytes / (1024.0 * 1024.0 * 1024.0)).coerceAtLeast(0.1)
-    val usedRamFraction = (1.0 - (availGb / totalGb)).coerceIn(0.0, 1.0).toFloat()
-
+    val selectedDescriptor = loaded?.descriptor ?: state.installedModels.firstOrNull {
+        it.id.equals(state.settings.selectedModelId, ignoreCase = true)
+    }
     val tailscaleUrl = state.networkInfo.tailscaleIp
         ?.takeIf { it.isNotBlank() }
         ?.let { "http://$it:${state.settings.port}" }
         ?.takeIf { it != baseUrl }
-
-    val selectedDescriptor = loaded?.descriptor ?: state.installedModels.firstOrNull {
-        it.id.equals(state.settings.selectedModelId, ignoreCase = true)
-    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -115,421 +117,588 @@ fun LandscapeDashboardModeScreen(
                 .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
         ) {
-            // Minimal Header Bar: Live Status + Endpoints + Exit Button
+            DashboardModeHeader(
+                state = state,
+                baseUrl = baseUrl,
+                tailscaleUrl = tailscaleUrl,
+                isRunning = isRunning,
+                compact = compact,
+                onExitDashboardMode = onExitDashboardMode,
+            )
+
+            if (wide) {
+                // Tablet / large foldable: model and metrics share a bounded top row, and the
+                // log stream gets the full remaining width and height.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ModelPanel(
+                        state = state,
+                        selectedDescriptor = selectedDescriptor,
+                        loaded = loaded,
+                        compact = false,
+                        veryCompact = false,
+                        baseUrl = baseUrl,
+                        tailscaleUrl = tailscaleUrl,
+                        showConnectionDetails = true,
+                        modifier = Modifier
+                            .weight(0.38f)
+                            .fillMaxHeight(),
+                    )
+                    MetricsPanel(
+                        state = state,
+                        compact = false,
+                        modifier = Modifier
+                            .weight(0.62f)
+                            .fillMaxHeight(),
+                    )
+                }
+                LogsPanel(
+                    state = state,
+                    baseUrl = baseUrl,
+                    logListState = logListState,
+                    compact = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.46f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+                    ) {
+                        ModelPanel(
+                            state = state,
+                            selectedDescriptor = selectedDescriptor,
+                            loaded = loaded,
+                            compact = compact,
+                            veryCompact = veryCompact,
+                            baseUrl = baseUrl,
+                            tailscaleUrl = tailscaleUrl,
+                            showConnectionDetails = false,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MetricsPanel(
+                            state = state,
+                            compact = compact,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                    }
+                    LogsPanel(
+                        state = state,
+                        baseUrl = baseUrl,
+                        logListState = logListState,
+                        compact = compact,
+                        modifier = Modifier
+                            .weight(0.54f)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardModeHeader(
+    state: PocketLlmUiState,
+    baseUrl: String,
+    tailscaleUrl: String?,
+    isRunning: Boolean,
+    compact: Boolean,
+    onExitDashboardMode: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when (state.serverState) {
+                            is ServerState.Running -> PocketColors.Emerald
+                            is ServerState.Error -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.outline
+                        },
+                    ),
+            )
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (isRunning) {
+                    PocketColors.Emerald.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+            ) {
+                Text(
+                    text = when (val s = state.serverState) {
+                        is ServerState.Running -> stringResource(R.string.dashboard_badge_live, s.port)
+                        is ServerState.Starting -> stringResource(R.string.dashboard_badge_starting)
+                        is ServerState.Error -> stringResource(R.string.dashboard_badge_error)
+                        is ServerState.Stopped -> stringResource(R.string.dashboard_badge_stopped)
+                    },
+                    style = PocketMonoStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isRunning) PocketColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
+            Text(
+                text = if (tailscaleUrl != null) "$baseUrl  ·  TS $tailscaleUrl" else baseUrl,
+                style = PocketMonoStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        FilledTonalButton(
+            onClick = onExitDashboardMode,
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloseFullscreen,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.dashboard_mode_exit),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelPanel(
+    state: PocketLlmUiState,
+    selectedDescriptor: com.pocketllm.api.engine.ModelDescriptor?,
+    loaded: com.pocketllm.api.engine.LoadedModelInfo?,
+    compact: Boolean,
+    veryCompact: Boolean,
+    baseUrl: String,
+    tailscaleUrl: String?,
+    showConnectionDetails: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .then(if (showConnectionDetails) Modifier.fillMaxHeight() else Modifier)
+                .fillMaxWidth()
+                .padding(if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when (state.serverState) {
-                                    is ServerState.Running -> PocketColors.Emerald
-                                    is ServerState.Error -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.outline
-                                },
-                            ),
+                    Icon(
+                        imageVector = Icons.Rounded.ModelTraining,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(if (compact) 16.dp else 18.dp),
                     )
                     Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 1,
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isRunning) {
-                            PocketColors.Emerald.copy(alpha = 0.16f)
+                        text = stringResource(R.string.dashboard_mode_section_model),
+                        style = if (compact) {
+                            MaterialTheme.typography.labelMedium
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
+                            MaterialTheme.typography.labelLarge
                         },
-                    ) {
-                        Text(
-                            text = when (val s = state.serverState) {
-                                is ServerState.Running -> stringResource(R.string.dashboard_badge_live, s.port)
-                                is ServerState.Starting -> stringResource(R.string.dashboard_badge_starting)
-                                is ServerState.Error -> stringResource(R.string.dashboard_badge_error)
-                                is ServerState.Stopped -> stringResource(R.string.dashboard_badge_stopped)
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (loaded != null) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                ) {
+                    Text(
+                        text = stringResource(
+                            when {
+                                state.isModelLoading -> R.string.dashboard_badge_starting
+                                loaded != null -> R.string.state_loaded
+                                else -> R.string.state_standby
                             },
-                            style = PocketMonoStyle,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isRunning) PocketColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (loaded != null) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            val modelTitle = selectedDescriptor?.displayName ?: state.settings.selectedModelId
+            val modelId = selectedDescriptor?.id ?: state.settings.selectedModelId
+
+            Text(
+                text = modelTitle,
+                style = if (compact) {
+                    MaterialTheme.typography.titleSmall
+                } else {
+                    MaterialTheme.typography.titleMedium
+                },
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!veryCompact) {
+                Text(
+                    text = modelId,
+                    style = PocketMonoStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            AnimatedVisibility(visible = state.isModelLoading) {
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val ctx = loaded?.config?.contextLength ?: state.settings.contextLength
+                val kv = loaded?.config?.kvCacheType?.name ?: state.settings.kvCacheType.name
+                CompactSpecPill("CTX $ctx")
+                CompactSpecPill("KV $kv")
+                if (state.settings.enableGpu) CompactSpecPill("GPU")
+                if (selectedDescriptor?.isDecisionModel == true) {
+                    CompactSpecPill("System One")
+                } else {
+                    val thinkLabel = if (state.settings.defaultThinkingEnabled) {
+                        if (state.settings.defaultThinkingBudget < 0) "Think MAX"
+                        else "Think ${state.settings.defaultThinkingBudget}"
+                    } else {
+                        "Think OFF"
+                    }
+                    CompactSpecPill(thinkLabel)
+                }
+            }
+
+            if (showConnectionDetails) {
+                Spacer(Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = baseUrl,
+                        style = PocketMonoStyle.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (tailscaleUrl != null) {
+                        Text(
+                            text = "TS $tailscaleUrl",
+                            style = PocketMonoStyle.copy(fontSize = 11.sp),
+                            color = PocketColors.Emerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(
-                        text = if (tailscaleUrl != null) "$baseUrl  ·  TS $tailscaleUrl" else baseUrl,
-                        style = PocketMonoStyle,
+                        text = state.nativeBackendInfo,
+                        style = PocketMonoStyle.copy(fontSize = 10.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+    }
+}
 
-                Spacer(Modifier.width(10.dp))
+@Composable
+private fun MetricsPanel(
+    state: PocketLlmUiState,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val health = state.deviceHealth
+    val availGb = health.availableRamBytes / (1024.0 * 1024.0 * 1024.0)
+    val totalGb = (health.totalRamBytes / (1024.0 * 1024.0 * 1024.0)).coerceAtLeast(0.1)
+    val usedRamFraction = (1.0 - (availGb / totalGb)).coerceIn(0.0, 1.0).toFloat()
 
-                FilledTonalButton(
-                    onClick = onExitDashboardMode,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloseFullscreen,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.dashboard_mode_exit),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.dashboard_mode_section_metrics),
+                    style = if (compact) {
+                        MaterialTheme.typography.labelMedium
+                    } else {
+                        MaterialTheme.typography.labelLarge
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+                Text(
+                    text = state.cpuTopology.socName,
+                    style = PocketMonoStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
-            // 2-Column Landscape Bento: Left = Model + System Metrics, Right = Live Logs
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
             ) {
-                // LEFT COLUMN: Model (top) + System Metrics (bottom)
-                Column(
+                CompactMetricBox(
+                    icon = Icons.Rounded.Speed,
+                    label = stringResource(R.string.dashboard_metric_speed_title),
+                    value = String.format(Locale.US, "%.1f tok/s", state.serverMetrics.lastTokensPerSecond),
+                    detail = String.format(
+                        Locale.US,
+                        "Peak %.1f · %d req",
+                        state.serverMetrics.peakTokensPerSecond,
+                        state.serverMetrics.totalRequests,
+                    ),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier
-                        .weight(0.46f)
+                        .weight(1f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+                )
+                CompactMetricBox(
+                    icon = Icons.Rounded.Memory,
+                    label = stringResource(R.string.dashboard_metric_ram_title),
+                    value = String.format(Locale.US, "%.1f/%.1f GB", availGb, totalGb),
+                    detail = "KV ${state.serverMetrics.totalKvReusedTokens} tok",
+                    progress = usedRamFraction,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            ) {
+                CompactMetricBox(
+                    icon = if (health.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.DeviceThermostat,
+                    label = stringResource(R.string.dashboard_metric_thermal_title),
+                    value = String.format(Locale.US, "%.1f°C · %d%%", health.batteryTempC, health.batteryPercent),
+                    detail = health.thermalLabel,
+                    containerColor = if (health.guardAllowed) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    contentColor = if (health.guardAllowed) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+                CompactMetricBox(
+                    icon = Icons.Rounded.Tune,
+                    label = stringResource(R.string.dashboard_mode_metric_threads_queue),
+                    value = "D:${health.recommendedDecodeThreads} / P:${health.recommendedPrefillThreads}",
+                    detail = stringResource(
+                        R.string.logs_subtitle,
+                        state.schedulerSnapshot.activeCount,
+                        state.schedulerSnapshot.queuedCount,
+                        state.schedulerSnapshot.totalRejected,
+                    ),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LogsPanel(
+    state: PocketLlmUiState,
+    baseUrl: String,
+    logListState: androidx.compose.foundation.lazy.LazyListState,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 1. Model Panel
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(if (compact) 10.dp else 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ModelTraining,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.dashboard_mode_section_model),
-                                        style = if (compact) {
-                                            MaterialTheme.typography.labelMedium
-                                        } else {
-                                            MaterialTheme.typography.labelLarge
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (loaded != null) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    },
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            when {
-                                                state.isModelLoading -> R.string.dashboard_badge_starting
-                                                loaded != null -> R.string.state_loaded
-                                                else -> R.string.state_standby
-                                            },
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (loaded != null) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-
-                            val modelTitle = selectedDescriptor?.displayName ?: state.settings.selectedModelId
-                            val modelId = selectedDescriptor?.id ?: state.settings.selectedModelId
-
-                            Text(
-                                text = modelTitle,
-                                style = if (compact) {
-                                    MaterialTheme.typography.titleSmall
-                                } else {
-                                    MaterialTheme.typography.titleMedium
-                                },
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!veryCompact) {
-                                Text(
-                                    text = modelId,
-                                    style = PocketMonoStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-
-                            AnimatedVisibility(visible = state.isModelLoading) {
-                                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                val ctx = loaded?.config?.contextLength ?: state.settings.contextLength
-                                val kv = loaded?.config?.kvCacheType?.name ?: state.settings.kvCacheType.name
-                                CompactSpecPill("CTX $ctx")
-                                CompactSpecPill("KV $kv")
-                                if (state.settings.enableGpu) CompactSpecPill("GPU")
-                                if (loaded != null) {
-                                    CompactSpecPill("Cache ${loaded.kvCacheTokens}")
-                                }
-                                if (selectedDescriptor?.isDecisionModel == true) {
-                                    CompactSpecPill("System One")
-                                } else {
-                                    val thinkLabel = if (state.settings.defaultThinkingEnabled) {
-                                        if (state.settings.defaultThinkingBudget < 0) "Think MAX"
-                                        else "Think ${state.settings.defaultThinkingBudget}"
-                                    } else {
-                                        "Think OFF"
-                                    }
-                                    CompactSpecPill(thinkLabel)
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. System Metrics Panel
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(if (compact) 10.dp else 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.dashboard_mode_section_metrics),
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelMedium
-                                    } else {
-                                        MaterialTheme.typography.labelLarge
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
-                                Text(
-                                    text = state.cpuTopology.socName,
-                                    style = PocketMonoStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
-                            ) {
-                                CompactMetricBox(
-                                    icon = Icons.Rounded.Speed,
-                                    label = stringResource(R.string.dashboard_metric_speed_title),
-                                    value = String.format(Locale.US, "%.1f tok/s", state.serverMetrics.lastTokensPerSecond),
-                                    detail = String.format(
-                                        Locale.US,
-                                        "Peak %.1f · %d req",
-                                        state.serverMetrics.peakTokensPerSecond,
-                                        state.serverMetrics.totalRequests,
-                                    ),
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                )
-                                CompactMetricBox(
-                                    icon = Icons.Rounded.Memory,
-                                    label = stringResource(R.string.dashboard_metric_ram_title),
-                                    value = String.format(Locale.US, "%.1f/%.1f GB", availGb, totalGb),
-                                    detail = "KV ${state.serverMetrics.totalKvReusedTokens} tok",
-                                    progress = usedRamFraction,
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
-                            ) {
-                                CompactMetricBox(
-                                    icon = if (health.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.DeviceThermostat,
-                                    label = stringResource(R.string.dashboard_metric_thermal_title),
-                                    value = String.format(Locale.US, "%.1f°C · %d%%", health.batteryTempC, health.batteryPercent),
-                                    detail = health.thermalLabel,
-                                    containerColor = if (health.guardAllowed) {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    } else {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    },
-                                    contentColor = if (health.guardAllowed) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                )
-                                CompactMetricBox(
-                                    icon = Icons.Rounded.Tune,
-                                    label = stringResource(R.string.dashboard_mode_metric_threads_queue),
-                                    value = "D:${health.recommendedDecodeThreads} / P:${health.recommendedPrefillThreads}",
-                                    detail = stringResource(
-                                        R.string.logs_subtitle,
-                                        state.schedulerSnapshot.activeCount,
-                                        state.schedulerSnapshot.queuedCount,
-                                        state.schedulerSnapshot.totalRejected,
-                                    ),
-                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(if (compact) 16.dp else 18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.dashboard_mode_section_logs),
+                        style = if (compact) {
+                            MaterialTheme.typography.labelMedium
+                        } else {
+                            MaterialTheme.typography.labelLarge
+                        },
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
+                Text(
+                    text = "${state.serverMetrics.totalRequests} req · ${state.serverMetrics.totalCompletionTokens} tok",
+                    style = PocketMonoStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
 
-                // RIGHT COLUMN: Full-Height Live Logs Panel
-                Surface(
+            if (state.requestLogs.isEmpty()) {
+                Box(
                     modifier = Modifier
-                        .weight(0.54f)
-                        .fillMaxHeight(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(24.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(MaterialShapes.SoftBurst.toShape())
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Terminal,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.dashboard_mode_section_logs),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            Text(
-                                text = "${state.serverMetrics.totalRequests} req · ${state.serverMetrics.totalCompletionTokens} tok",
-                                style = PocketMonoStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(26.dp),
                             )
                         }
-
-                        if (state.requestLogs.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.logs_empty_title),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = baseUrl,
-                                        style = PocketMonoStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                state = logListState,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                items(state.requestLogs, key = { it.id }) { entry ->
-                                    LandscapeLogRow(entry)
-                                }
-                            }
-                        }
+                        Text(
+                            text = stringResource(R.string.logs_empty_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = stringResource(R.string.logs_empty_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Text(
+                            text = baseUrl,
+                            style = PocketMonoStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = logListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(state.requestLogs, key = { it.id }) { entry ->
+                        LandscapeLogRow(entry)
                     }
                 }
             }
@@ -574,6 +743,7 @@ private fun CompactMetricBox(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val tight = maxHeight < 76.dp
             val showDetail = maxHeight >= 58.dp
+            val progressValue = progress ?: 0f
             val showProgress = progress != null && maxHeight >= 46.dp
             val horizontalPadding = 8.dp
             val verticalPadding = if (tight) 5.dp else 7.dp
@@ -641,7 +811,7 @@ private fun CompactMetricBox(
 
                 if (showProgress) {
                     LinearProgressIndicator(
-                        progress = { progress ?: 0f },
+                        progress = { progressValue },
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
