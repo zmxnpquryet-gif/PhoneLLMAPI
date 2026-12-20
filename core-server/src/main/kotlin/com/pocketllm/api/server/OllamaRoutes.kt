@@ -940,6 +940,10 @@ internal suspend fun ApplicationCall.handleSystemOneRequest(
         ),
     )
     respondJson(SystemOneResponse.serializer(), response)
+    val durationNs = result.totalDurationNs.coerceAtLeast(1L)
+    // A System One request generates one answer token per question in a single forward pass.
+    // Report that answer throughput so the dashboard/logs show a meaningful tok/s value.
+    val generatedTokens = result.outputTokens.coerceAtLeast(0)
     logStore.record(
         ApiRequestLog(
             id = UUID.randomUUID().toString(),
@@ -952,6 +956,7 @@ internal suspend fun ApplicationCall.handleSystemOneRequest(
             latencyMs = System.currentTimeMillis() - startedMs,
             promptTokens = result.inputTokens,
             completionTokens = result.outputTokens,
+            tokensPerSecond = generatedTokens * 1_000_000_000.0 / durationNs,
             isStreaming = false,
         ),
     )

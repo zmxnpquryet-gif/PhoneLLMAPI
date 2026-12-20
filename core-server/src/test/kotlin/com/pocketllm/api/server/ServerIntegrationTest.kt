@@ -424,6 +424,10 @@ class ServerIntegrationTest {
             setBody(sysOneBody)
         }
         assertEquals(HttpStatusCode.OK, sysOneAlias.status)
+        assertTrue(
+            logStore.metrics.value.lastTokensPerSecond > 0.0,
+            "System One requests should report a nonzero tok/s throughput",
+        )
 
         lifecycle.shutdown()
     }
