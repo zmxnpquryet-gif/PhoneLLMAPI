@@ -19,6 +19,12 @@
 
 **PhoneLLMAPI**는 안드로이드 폰을 자체 호스팅 Ollama·OpenAI 호환 LLM 서버로 바꿔 주는 Kotlin 앱입니다. 업스트림 [`llama.cpp`](https://github.com/ggml-org/llama.cpp) master를 JNI로 직접 품고, Hugging Face의 GGUF 모델을 폰에 바로 내려받아 표준 Ollama 포트 **`11434`** 로 서빙합니다. 같은 Wi-Fi, Tailscale, VPN 안의 `curl`, `ollama` CLI, Open WebUI, OpenAI SDK 어디서든 붙으면 됩니다.
 
+<div align="center">
+  <img src="docs/dashboard.jpg" alt="PhoneLLMAPI 가로 대시보드 모드 — 로드된 모델, 실시간 시스템 지표, 실시간 요청 로그" width="100%" />
+  <br/>
+  <sub><b>가로 고정 대시보드 모드</b> — 로드된 모델, 실시간 시스템 지표, HTTP 요청 로그를 한눈에.</sub>
+</div>
+
 - **100% 온디바이스 추론** — 가중치, KV 캐시, 샘플링 모두 폰 안에 머뭅니다.
 - **서버 하나, API 셋** — Ollama REST/NDJSON, OpenAI `/v1/*`, 그리고 한 번의 포워드 패스로 답하는 **System One** 결정 API.
 - **GPU가 되면 GPU로, 안 되면 CPU로** — Vulkan 오프로드가 64 → 32 → 16 → 8 → CPU 레이어 순으로 자동 강하합니다.

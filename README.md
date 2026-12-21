@@ -21,6 +21,12 @@ Native `llama.cpp` · Ollama-first REST API · OpenAI-compatible `/v1` · System
 
 No cloud. No GPU server. No PC required — just a phone in your pocket.
 
+<div align="center">
+  <img src="docs/dashboard.jpg" alt="PhoneLLMAPI landscape dashboard mode showing a loaded model, live system metrics, and live request logs" width="100%" />
+  <br/>
+  <sub><b>Landscape dashboard mode</b> — loaded model, live system metrics, and the HTTP request log at a glance.</sub>
+</div>
+
 - **100% on-device inference** — weights, KV cache, and sampling all stay on the phone.
 - **One server, three API surfaces** — Ollama REST/NDJSON first, OpenAI `/v1/*` compatibility, and the **System One** single-pass decision API.
 - **GPU when it helps, CPU when it must** — Vulkan GPU offload degrades 64 → 32 → 16 → 8 → CPU layers without failing the load.
