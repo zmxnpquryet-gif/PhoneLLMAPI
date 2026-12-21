@@ -88,12 +88,24 @@ class LlamaCppEngine(
 
         val loadedAt = clock()
         val loadStartNs = System.nanoTime()
-        val (handle, metadata) = withContext(ioDispatcher) {
-            var newHandle = bridge.loadModel(path, config)
-            if (newHandle == INVALID_HANDLE && config.gpuLayers != 0) {
-                // The device rejected the Vulkan offload (driver, memory, or missing GPU
-                // backend). Retry the same model on the CPU before reporting a load failure.
-                newHandle = bridge.loadModel(path, config.copy(gpuLayers = 0))
+        val (handle, metadata, actualConfig) = withContext(ioDispatcher) {
+            // Try the requested GPU offload first. If the device rejects it (driver issue, or
+            // the model does not fit in GPU memory), degrade to partial offload before falling
+            // back to the CPU. This keeps GPU acceleration usable for larger GGUFs.
+            val attempts = if (config.gpuLayers != 0) {
+                listOf(config.gpuLayers, 64, 32, 16, 8, 0).distinct()
+            } else {
+                listOf(0)
+            }
+            var newHandle = INVALID_HANDLE
+            var usedConfig = config
+            for (layers in attempts) {
+                val candidate = config.copy(gpuLayers = layers)
+                newHandle = bridge.loadModel(path, candidate)
+                if (newHandle != INVALID_HANDLE) {
+                    usedConfig = candidate
+                    break
+                }
             }
             if (newHandle == INVALID_HANDLE) {
                 throw IllegalStateException("Native llama.cpp loader returned an invalid handle for '${descriptor.id}'")
@@ -103,16 +115,17 @@ class LlamaCppEngine(
             } catch (_: Exception) {
                 null
             }
-            newHandle to nativeMetadata
+            val effectiveLayers = nativeMetadata?.gpuLayers?.takeIf { it >= 0 } ?: usedConfig.gpuLayers
+            Triple(newHandle, nativeMetadata, usedConfig.copy(gpuLayers = effectiveLayers))
         }
         val loadDurationNs = (System.nanoTime() - loadStartNs).coerceAtLeast(0L)
 
         val info = LoadedModelInfo(
             descriptor = descriptor,
-            config = config,
+            config = actualConfig,
             loadedAtEpochMs = loadedAt,
             expiresAtEpochMs = null,
-            estimatedRamBytes = estimateRamBytes(descriptor, config, metadata),
+            estimatedRamBytes = estimateRamBytes(descriptor, actualConfig, metadata),
             kvCacheTokens = 0,
             nativeMetadata = metadata,
         )

@@ -417,7 +417,16 @@ private fun ModelPanel(
                 val kv = loaded?.config?.kvCacheType?.name ?: state.settings.kvCacheType.name
                 CompactSpecPill("CTX $ctx")
                 CompactSpecPill("KV $kv")
-                if (state.settings.enableGpu) CompactSpecPill("GPU")
+                if (state.settings.enableGpu) {
+                    val gpuLayers = loaded?.config?.gpuLayers ?: -1
+                    CompactSpecPill(
+                        when {
+                            gpuLayers > 0 -> if (gpuLayers >= 999) "GPU ALL" else "GPU ${gpuLayers}L"
+                            gpuLayers == 0 -> "CPU"
+                            else -> "GPU"
+                        },
+                    )
+                }
                 if (selectedDescriptor?.isDecisionModel == true) {
                     CompactSpecPill("System One")
                 } else {

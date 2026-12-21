@@ -303,7 +303,10 @@ class LlmApiServer(
                 factory = CIO,
                 configure = {
                     reuseAddress = true
-                    connectionIdleTimeoutSeconds = 300
+                    // Keep idle keep-alive connections open. A short CIO idle timeout caused
+                    // clients that poll infrequently to see the API as closed even though the
+                    // listening socket was healthy.
+                    connectionIdleTimeoutSeconds = 3_600
                     for (h in hosts) {
                         connector {
                             host = h

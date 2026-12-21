@@ -153,9 +153,8 @@ fun DashboardScreen(
     val selectedRealModelId = remember(realModels, loadedRealModel, state.settings.selectedModelId) {
         loadedRealModel?.descriptor?.id
             ?: realModels.firstOrNull { it.id.equals(state.settings.selectedModelId, ignoreCase = true) }?.id
-            ?: realModels.firstOrNull()?.id
     }
-    val snippetModelId = selectedRealModelId ?: "qwen3.5:4b"
+    val snippetModelId = selectedRealModelId ?: realModels.firstOrNull()?.id ?: "qwen3.5:4b"
     val apiKeyForSnippet = if (state.settings.requireAuth) state.settings.apiKey else null
 
     if (showQrDialog) {
@@ -425,7 +424,16 @@ fun DashboardScreen(
                         MiniPill("Ollama /api/*")
                         if (state.settings.allowOpenAiCompat) MiniPill("OpenAI /v1/*")
                         MiniPill("System One /v1/systemone")
-                        if (state.settings.enableGpu) MiniPill("GPU (Vulkan)")
+                        if (state.settings.enableGpu) {
+                            val gpuLayers = state.loadedModel?.config?.gpuLayers
+                            MiniPill(
+                                when {
+                                    gpuLayers == null -> "GPU (Vulkan)"
+                                    gpuLayers > 0 -> if (gpuLayers >= 999) "GPU ALL" else "GPU ${gpuLayers}L"
+                                    else -> "CPU (GPU off)"
+                                },
+                            )
+                        }
                         if (state.networkInfo.tailscaleIp != null) MiniPill("Tailscale")
                         if (state.mdnsActive) MiniPill("mDNS _ollama._tcp")
                         if (state.wakeLockStatus.cpuWakeLockHeld) MiniPill("CPU WakeLock")

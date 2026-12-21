@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.pocketllm.api.AppContainer
 import com.pocketllm.api.PocketLlmApplication
 import com.pocketllm.api.R
 import com.pocketllm.api.data.AppSettings
@@ -38,6 +39,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -75,6 +79,18 @@ class LlmServerForegroundService : Service() {
     private var startupJob: Job? = null
     private var monitorJob: Job? = null
     private var stopJob: Job? = null
+
+    /** Last time the watchdog rebound a newly dead server, to avoid a restart storm. */
+    @Volatile
+    private var lastServerRestartAtMs: Long = 0L
+
+    /** Last time the server socket was actively probed. */
+    @Volatile
+    private var lastServerProbeAtMs: Long = 0L
+
+    /** True while a manual or watchdog rebind is in progress. */
+    @Volatile
+    private var isRebindingServer: Boolean = false
 
     /** True once the HTTP server has been started (and the port resolved). */
     @Volatile
@@ -203,7 +219,11 @@ class LlmServerForegroundService : Service() {
         if (isRunning.get()) {
             // Already running (or still starting): make sure the notification reflects the latest
             // live state without restarting anything.
-            serviceScope.launch { refreshNotification() }
+            serviceScope.launch {
+                val c = app.container
+                ensureServerAlive(c, c.settingsRepository.settings.value)
+                refreshNotification()
+            }
             return
         }
         if (!isRunning.compareAndSet(false, true)) return
@@ -249,6 +269,7 @@ class LlmServerForegroundService : Service() {
         if (!isRunning.get()) return
         startupJob?.cancel()
         startupJob = serviceScope.launch {
+            isRebindingServer = true
             try {
                 val c = app.container
                 val settings = c.settingsRepository.settings.value
@@ -275,6 +296,8 @@ class LlmServerForegroundService : Service() {
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to rebind PocketLLM API server", t)
                 handleStartupFailure(t)
+            } finally {
+                isRebindingServer = false
             }
         }
     }
@@ -429,6 +452,10 @@ class LlmServerForegroundService : Service() {
 
                     // Keep URL / model / tok/s / WakeLock / Shizuku status live.
                     refreshNotification()
+
+                    // Detect a port that silently died, or a Ktor engine that stopped while the
+                    // foreground service is still alive, and rebind it automatically.
+                    ensureServerAlive(c, settings)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
@@ -436,6 +463,92 @@ class LlmServerForegroundService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * Keeps the HTTP listener alive independently of the model lifecycle.
+     *
+     * Some OEM power managers and network transitions can close the CIO listener while the
+     * process (and the loaded model) stay alive. Every monitor tick checks the Ktor state and,
+     * at a lower frequency, probes the actual TCP port. If either is unhealthy the server is
+     * rebound without touching the loaded model or the scheduler.
+     */
+    private suspend fun ensureServerAlive(c: AppContainer, settings: AppSettings) {
+        if (!isRunning.get() || isStopping.get()) return
+        if (isRebindingServer) return
+        val now = SystemClock.elapsedRealtime()
+        val state = c.server.state.value
+        var probeFailed = false
+
+        if (state is ServerState.Running && now - lastServerProbeAtMs >= SERVER_PROBE_INTERVAL_MS) {
+            lastServerProbeAtMs = now
+            probeFailed = !probeServerPort(settings)
+        }
+
+        val needsRestart = state !is ServerState.Running || probeFailed
+        if (!needsRestart) return
+        if (now - lastServerRestartAtMs < SERVER_RESTART_COOLDOWN_MS) return
+        lastServerRestartAtMs = now
+
+        isRebindingServer = true
+        Log.w(
+            TAG,
+            "HTTP server unavailable (state=$state, portProbeFailed=$probeFailed); rebinding",
+        )
+        try {
+            withContext(Dispatchers.Default) {
+                runCatching { c.server.stop(100L, 1000L) }
+                c.server.start(settings.toServerConfig())
+            }
+            val resolvedPort = withContext(Dispatchers.Default) {
+                withTimeoutOrNull(PORT_RESOLVE_TIMEOUT_MS) { c.server.resolvedPort() }
+            }
+            boundPort = resolvedPort?.takeIf { it > 0 } ?: settings.port
+            serverReady = c.server.state.value is ServerState.Running
+            if (settings.enableMdns && settings.host == WILDCARD_HOST) {
+                runCatching {
+                    withContext(Dispatchers.Default) {
+                        c.mdnsAdvertiser.start(boundPort, MDNS_SERVICE_NAME)
+                    }
+                }.onFailure { Log.w(TAG, "mDNS re-registration failed after watchdog restart", it) }
+            }
+            refreshNotification()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e(TAG, "Watchdog failed to rebind the HTTP server", t)
+        } finally {
+            isRebindingServer = false
+        }
+    }
+
+    private suspend fun probeServerPort(settings: AppSettings): Boolean = withContext(Dispatchers.IO) {
+        val port = boundPort.takeIf { it > 0 } ?: settings.port
+        if (port <= 0) return@withContext false
+
+        val host = settings.host.trim().takeIf {
+            it.isNotEmpty() && it != WILDCARD_HOST && it != "::" && it != "[::]" && it != "*"
+        }
+        val addresses = LinkedHashSet<InetAddress>()
+        if (host != null) {
+            runCatching { InetAddress.getAllByName(host) }.getOrDefault(emptyArray()).forEach { addresses.add(it) }
+        } else {
+            addresses.add(InetAddress.getByName("127.0.0.1"))
+            runCatching { InetAddress.getByName("::1") }.getOrNull()?.let { addresses.add(it) }
+        }
+
+        for (address in addresses) {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(address, port), SERVER_PROBE_TIMEOUT_MS)
+                return@withContext true
+            } catch (_: Exception) {
+                // Try the next loopback address.
+            } finally {
+                runCatching { socket.close() }
+            }
+        }
+        false
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -788,6 +901,9 @@ class LlmServerForegroundService : Service() {
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 15L * 60_000L
 
         private const val PORT_RESOLVE_TIMEOUT_MS = 5_000L
+        private const val SERVER_PROBE_INTERVAL_MS = 15_000L
+        private const val SERVER_PROBE_TIMEOUT_MS = 1_500
+        private const val SERVER_RESTART_COOLDOWN_MS = 15_000L
         private const val RECLAIM_TIMEOUT_MS = 5_000L
         private const val SHIZUKU_RELEASE_TIMEOUT_MS = 2_000L
         private const val RECLAIM_STATUS_VISIBLE_MS = 3_500L

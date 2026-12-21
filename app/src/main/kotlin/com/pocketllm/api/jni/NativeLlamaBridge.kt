@@ -109,6 +109,7 @@ class NativeLlamaBridge : LlamaBridge {
             decisionBosToken = fields.getOrNull(12)?.takeIf { it.isNotBlank() },
             decisionSepToken = fields.getOrNull(13)?.takeIf { it.isNotBlank() },
             decisionMaskToken = fields.getOrNull(14)?.takeIf { it.isNotBlank() },
+            gpuLayers = fields.getOrNull(15)?.toIntOrNull() ?: -1,
         )
     }
 

@@ -43,12 +43,18 @@ class EngineSuiteTest {
         var metadataOverride: NativeModelMetadata? = null
         var logitScoresOverride: FloatArray? = null
         var markerScoresOverride: FloatArray? = null
+        var failGpuLoads: Boolean = false
+        val loadAttempts = mutableListOf<Int>()
         private var kvTokens = 0
         private val cancelled = AtomicBoolean(false)
 
         override fun isNativeLibraryLoaded(): Boolean = true
         override fun initBackend(nativeLibDir: String?): Boolean = true
-        override fun loadModel(path: String, config: ModelLoadConfig): Long = 42L
+        override fun loadModel(path: String, config: ModelLoadConfig): Long {
+            loadAttempts.add(config.gpuLayers)
+            if (failGpuLoads && config.gpuLayers != 0) return 0L
+            return 42L
+        }
         override fun unloadModel(handle: Long) {
             unloadCalls.incrementAndGet()
             kvTokens = 0
@@ -393,6 +399,24 @@ class EngineSuiteTest {
     }
 
     @Test
+    fun `findModel rejects an uninstalled variant instead of selecting a similar model`() {
+        val manager = ModelLifecycleManager(llamaBridge = null, diagnosticTokenDelayMs = 0L)
+        manager.registerModels(
+            listOf(
+                testGgufDescriptor("qwen3.5:2b"),
+                testGgufDescriptor("qwen3.5:4b"),
+                testGgufDescriptor("gemma4:e2b"),
+            ),
+        )
+
+        assertNotNull(manager.findModel("qwen3.5:4b"))
+        assertNull(manager.findModel("qwen3.5:0.8b"))
+        assertNull(manager.findModel("qwen3.5"))
+        assertNull(manager.findModel("gemma4"))
+        manager.shutdown()
+    }
+
+    @Test
     fun `RamBudgetAdvisor computes KV savings and recommends profile configs`() {
         val f16 = RamBudgetAdvisor.estimateBytes(1_000_000_000L, 4096, KvCacheType.F16, availableRamBytes = 8_000_000_000L)
         val q8 = RamBudgetAdvisor.estimateBytes(1_000_000_000L, 4096, KvCacheType.Q8_0, availableRamBytes = 8_000_000_000L)
@@ -505,5 +529,21 @@ class EngineSuiteTest {
         )
         val layaRes = engine.evaluateDecision(layaReq)
         assertTrue((layaRes.answers["urgent"]?.noul ?: 1.0) < 0.2)
+    }
+
+    @Test
+    fun `LlamaCppEngine degrades GPU offload to partial layers and then CPU`() = runTest {
+        val bridge = FakeLlamaBridge().apply { failGpuLoads = true }
+        val engine = LlamaCppEngine(bridge)
+        val info = engine.loadModel(
+            testGgufDescriptor("qwen3.5:0.8b"),
+            ModelLoadConfig(gpuLayers = 999),
+        )
+
+        assertEquals(0, info.config.gpuLayers)
+        assertEquals(
+            listOf(999, 64, 32, 16, 8, 0),
+            bridge.loadAttempts,
+        )
     }
 }

@@ -168,17 +168,10 @@ class ModelLifecycleManager(
         models.firstOrNull { it.id.lowercase() == lowerQuery }?.let { return it }
         models.firstOrNull { it.id.lowercase().removeSuffix(":latest") == lowerBase }?.let { return it }
 
-        if (lowerBase.isNotEmpty()) {
-            models.firstOrNull { it.id.lowercase().startsWith(lowerBase) }?.let { return it }
-            models.firstOrNull { it.id.lowercase().contains(lowerBase) }?.let { return it }
-        }
-        if (lowerQuery.isNotEmpty()) {
-            models.firstOrNull { it.displayName.lowercase().contains(lowerQuery) }?.let { return it }
-        }
-        if (lowerBase.isNotEmpty()) {
-            val baseName = lowerBase.substringBefore(':')
-            models.firstOrNull { it.id.lowercase().substringBefore(':') == baseName }?.let { return it }
-        }
+        // Exact display-name matches are safe. Do NOT fall back to a prefix/contains/family
+        // match here: requesting an uninstalled tag must fail instead of silently loading a
+        // different model with the same family name.
+        models.firstOrNull { it.displayName.equals(trimmed, ignoreCase = true) }?.let { return it }
         return null
     }
 

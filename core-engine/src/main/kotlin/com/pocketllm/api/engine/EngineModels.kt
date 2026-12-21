@@ -165,6 +165,8 @@ data class NativeModelMetadata(
     val decisionBosToken: String? = null,
     val decisionSepToken: String? = null,
     val decisionMaskToken: String? = null,
+    /** Actual number of layers offloaded to the GPU; `-1` when the backend did not report it. */
+    val gpuLayers: Int = -1,
 )
 
 /** State of the model currently held by an [InferenceEngine]. */

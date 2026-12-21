@@ -282,6 +282,7 @@ struct LlamaSession {
     int32_t n_ctx = 0;
     uint32_t n_batch = 0;
     uint32_t n_ubatch = 0;
+    int32_t effective_gpu_layers = 0;
 };
 
 bool abortCallback(void* data) {
@@ -924,8 +925,8 @@ std::string readModelDecisionType(const llama_model* model) {
     return std::string(type_buf);
 }
 
-std::array<std::string, 15> collectModelMetadata(LlamaSession* session) {
-    std::array<std::string, 15> fields{};
+std::array<std::string, 16> collectModelMetadata(LlamaSession* session) {
+    std::array<std::string, 16> fields{};
     if (session == nullptr || session->model == nullptr) {
         return fields;
     }
@@ -996,6 +997,7 @@ std::array<std::string, 15> collectModelMetadata(LlamaSession* session) {
         fields[13] = tokenToSpecialPiece(vocab, sep_tok != LLAMA_TOKEN_NULL ? sep_tok : llama_vocab_eos(vocab));
         fields[14] = tokenToSpecialPiece(vocab, llama_vocab_mask(vocab));
     }
+    fields[15] = std::to_string(session->effective_gpu_layers);
     return fields;
 }
 
@@ -1074,6 +1076,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     session->vocab = llama_model_get_vocab(model);
     session->big_core_mask.store(static_cast<uint64_t>(big_core_mask),
                                  std::memory_order_release);
+    session->effective_gpu_layers = effective_gpu_layers;
     session->embeddings_enabled = embeddings_enabled == JNI_TRUE;
     session->cancel_flag.store(false, std::memory_order_release);
 
@@ -1232,7 +1235,7 @@ JNIEXPORT void JNICALL JNI_FN(nativeUnloadModel)(JNIEnv* /*env*/, jobject /*thiz
 
 JNIEXPORT jobjectArray JNICALL JNI_FN(nativeGetModelMetadata)(JNIEnv* env, jobject /*thiz*/,
                                                               jlong handle) {
-    const std::array<std::string, 15> fields = collectModelMetadata(asSession(handle));
+    const std::array<std::string, 16> fields = collectModelMetadata(asSession(handle));
     jclass string_class = env->FindClass("java/lang/String");
     if (string_class == nullptr) {
         return nullptr;
