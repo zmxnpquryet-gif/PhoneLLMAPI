@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Notifications -->
-    <string name="app_name">PhoneLLMAPI</string>
+    <string name="app_name">PhoneLLMAPI Memory Preview</string>
     <string name="app_subtitle">llama.cpp · Ollama API 서버</string>
     <string name="notification_channel_name">PhoneLLMAPI 서버</string>
     <string name="notification_channel_desc">로컬 LLM API 서버 상태 및 WakeLock 모니터링</string>

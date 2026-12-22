@@ -10,11 +10,11 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.pocketllm.api"
+        applicationId = "com.pocketllm.api.memorypreview"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.5.1"
+        versionCode = 14
+        versionName = "2.6.0-preview.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
