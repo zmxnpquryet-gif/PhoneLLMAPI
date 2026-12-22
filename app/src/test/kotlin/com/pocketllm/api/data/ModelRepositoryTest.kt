@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -20,6 +21,9 @@ class ModelRepositoryTest {
     val temporary = TemporaryFolder()
 
     private val item = ModelCatalog.models.first()
+
+    private fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun repository(client: OkHttpClient) = ModelRepository(
         modelsDir = temporary.root,
@@ -76,6 +80,72 @@ class ModelRepositoryTest {
         repository.cancelAndDeleteDownload(item.ollamaTag)
         assertFalse(part.exists())
         assertFalse(item.ollamaTag in repository.downloads.value)
+    }
+
+    @Test
+    fun completePartialAfterRestartUsesRegistryDigestAndSkipsRedownload() = runBlocking {
+        val contents = "GGUFdata"
+        val part = File(temporary.root, item.fileName + ".part").apply { writeText(contents) }
+        val ranges = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            ranges += request.header("Range")
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+            when {
+                request.header("Range") == null -> response.code(200).message("OK").body(contents.toResponseBody())
+                request.url.host == "huggingface.co" -> response.code(302).message("Found")
+                    .header("Location", "https://cas-bridge.xethub.hf.co/download")
+                    .header("X-Linked-ETag", "\"" + sha256(contents) + "\"").body("".toResponseBody())
+                else -> response.code(416).message("Range Not Satisfiable")
+                    .header("Content-Range", "bytes */8").body("".toResponseBody())
+            }.build()
+        }.build()
+        val repository = repository(client)
+        repository.scanLocalModels()
+        repository.downloadCatalogModel(item).collect {}
+        assertEquals(listOf<String?>("bytes=8-", "bytes=8-"), ranges)
+        assertEquals(contents, File(temporary.root, item.fileName).readText())
+        assertFalse(part.exists())
+        assertEquals("completed", repository.downloads.value[item.ollamaTag]?.status)
+        assertEquals(item.ollamaTag, repository.localModels.value.single().id)
+    }
+
+    @Test
+    fun unverifiedOrStalePartialRestartsWithoutRange() = runBlocking {
+        val contents = "GGUFdata"
+        val tag = "\"" + sha256(contents) + "\""
+        val cases = listOf(
+            Triple(contents, "bytes */9", tag),
+            Triple(contents, "bytes */8", null),
+            Triple(contents, "bytes */8", "W/$tag"),
+            Triple("GGUFold!", "bytes */8", tag),
+            Triple("bad-data", "bytes */8", sha256("bad-data")),
+            Triple(contents, "bytes 0-7/8", tag),
+        )
+        for ((local, range, etag) in cases) {
+            val part = File(temporary.root, item.fileName + ".part").apply { writeText(local) }
+            val ranges = mutableListOf<String?>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                ranges += request.header("Range")
+                val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                if (request.header("Range") != null) {
+                    response.code(416).message("Range Not Satisfiable").header("Content-Range", range)
+                        .body("".toResponseBody())
+                    if (etag != null) response.header("ETag", etag)
+                } else {
+                    response.code(200).message("OK").body(contents.toResponseBody())
+                }
+                response.build()
+            }.build()
+            val repository = repository(client)
+            repository.downloadCatalogModel(item).collect {}
+            assertEquals(listOf("bytes=8-", null), ranges)
+            val model = File(temporary.root, item.fileName)
+            assertEquals(contents, model.readText())
+            assertFalse(part.exists())
+            assertTrue(model.delete())
+        }
     }
 
     @Test
