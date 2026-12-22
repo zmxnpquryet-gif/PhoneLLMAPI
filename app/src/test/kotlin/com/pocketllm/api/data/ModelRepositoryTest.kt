@@ -66,6 +66,63 @@ class ModelRepositoryTest {
     }
 
     @Test
+    fun deletingACatalogIdKeepsAnImportWithTheSameFilenameStem() = runBlocking {
+        val entry = requireNotNull(ModelCatalog.findByTagOrName("embeddinggemma2"))
+        val catalog = File(temporary.root, entry.fileName).apply { writeText("GGUFcatalog") }
+        val imported = File(temporary.root, "${entry.ollamaTag}.gguf").apply { writeText("GGUFimport") }
+        val partial = File(temporary.root, imported.name + ".part").apply { writeText("resumable") }
+        val repository = repository(OkHttpClient())
+        val models = repository.scanLocalModels()
+        assertEquals(models.size, models.map { it.id }.distinct().size)
+        assertEquals(catalog.absolutePath, models.single { it.id == entry.ollamaTag }.filePath)
+        assertEquals(catalog.absolutePath, repository.findLocalModel(entry.ollamaTag + ":latest")?.filePath)
+
+        assertTrue(repository.deleteModel(entry.ollamaTag))
+        assertFalse(catalog.exists())
+        assertEquals("GGUFimport", imported.readText())
+        assertEquals("resumable", partial.readText())
+        assertEquals(imported.absolutePath, repository.localModels.value.single().filePath)
+    }
+
+    @Test
+    fun deletingAnImportedFilenameKeepsTheCatalogModelItResembles() = runBlocking {
+        val entry = requireNotNull(ModelCatalog.findByTagOrName("embeddinggemma2"))
+        val catalog = File(temporary.root, entry.fileName).apply { writeText("GGUFcatalog") }
+        val imported = File(temporary.root, "${entry.ollamaTag}.gguf").apply { writeText("GGUFimport") }
+        val repository = repository(OkHttpClient())
+        repository.scanLocalModels()
+
+        assertEquals(imported.absolutePath, repository.findLocalModel(imported.name)?.filePath)
+        assertEquals(null, repository.findLocalModel(entry.ollamaTag.uppercase()))
+        assertFalse(repository.deleteModel(entry.ollamaTag.uppercase()))
+        assertTrue(repository.deleteModel(imported.name))
+        assertFalse(imported.exists())
+        assertEquals("GGUFcatalog", catalog.readText())
+        assertEquals(catalog.absolutePath, repository.localModels.value.single().filePath)
+    }
+
+    @Test
+    fun caseDistinctImportsResolveExactlyBeforeMatchingAliases() = runBlocking {
+        val first = File(temporary.root, "Notes.gguf").apply { writeText("GGUFfirst") }
+        val second = File(temporary.root, "notes.gguf")
+        org.junit.Assume.assumeTrue("Requires case-sensitive storage", second.createNewFile())
+        second.writeText("GGUFsecond")
+        val repository = repository(OkHttpClient())
+        val models = repository.scanLocalModels()
+        assertEquals(2, models.size)
+        for (model in models) {
+            val name = File(requireNotNull(model.filePath)).name
+            assertEquals(model, repository.findLocalModel(model.id))
+            assertEquals(model, repository.findLocalModel(name))
+        }
+        assertFalse(repository.deleteModel("NOTES"))
+        assertTrue(repository.deleteModel(second.name))
+        assertEquals("GGUFfirst", first.readText())
+        assertFalse(second.exists())
+        assertEquals(first.absolutePath, repository.localModels.value.single().filePath)
+    }
+
+    @Test
     fun pauseWhileWaitingForHeadersKeepsResumableBytes() = runBlocking {
         val part = File(temporary.root, item.fileName + ".part")
         part.writeText("GGUF")
