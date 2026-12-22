@@ -223,7 +223,8 @@ class ModelRepository internal constructor(
      *
      * HTTP `Range` resume is supported: bytes already present in `<fileName>.part` are reused
      * and a `Range: bytes=<size>-` request is sent. If the server ignores the range (HTTP 200)
-     * the partial file is restarted from zero; HTTP 416 also triggers one clean restart. Progress
+     * the partial file is restarted from zero. On HTTP 416 a matching size and full registry
+     * SHA-256 permit finalization, otherwise one clean restart is attempted. Progress
      * is emitted every ~256 KiB. The terminal event is `OllamaPullProgress(status = "success")`.
      *
      * A deliberate UI pause preserves resumable progress. Failures and caller cancellations
@@ -538,15 +539,19 @@ class ModelRepository internal constructor(
             val request = requestBuilder.build()
 
             var restart = false
-            withRegistryResponse(request) { response ->
+            withRegistryResponse(request) { response, registryETag ->
                 when {
                     response.code == 416 && existing > 0L && allowRestart -> {
-                        // The partial file is at or past the remote size and unusable: start over.
-                        part.delete()
-                        existing = 0L
-                        lastTotal = item.approxBytes.coerceAtLeast(0L)
-                        allowRestart = false
-                        restart = true
+                        if (verifiedCompletePart(part, existing, response, registryETag)) {
+                            lastTotal = existing
+                            finished = true
+                        } else {
+                            part.delete()
+                            existing = 0L
+                            lastTotal = item.approxBytes.coerceAtLeast(0L)
+                            allowRestart = false
+                            restart = true
+                        }
                     }
 
                     response.code == 416 -> throw IOException(
@@ -630,8 +635,40 @@ class ModelRepository internal constructor(
         emit(OllamaPullProgress(status = "success", total = size, completed = size))
     }
 
-    private suspend fun withRegistryResponse(request: Request, consume: suspend (Response) -> Unit) {
+    // A process stop between the final write and rename can leave a complete .part.
+    // Size and GGUF magic alone cannot distinguish an older revision of the same size.
+    private suspend fun verifiedCompletePart(
+        part: File,
+        existing: Long,
+        response: Response,
+        registryETag: String?,
+    ): Boolean {
+        val range = response.header("Content-Range") ?: return false
+        val total = UNSATISFIED_RANGE.matchEntire(range)?.groupValues?.get(1)?.toLongOrNull()
+        if (total != existing || part.length() != existing || !hasGgufMagic(part)) return false
+        val expected = registryETag?.removeSurrounding("\"") ?: return false
+        if (!SHA256_HEX.matches(expected)) return false
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(BUFFER_BYTES)
+        var bytes = 0L
+        part.inputStream().use { input ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                bytes += count
+                if (bytes > existing) return false
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        return bytes == existing && actual.equals(expected, ignoreCase = true)
+    }
+
+    private suspend fun withRegistryResponse(request: Request, consume: suspend (Response, String?) -> Unit) {
         var next = request
+        var linkedETag: String? = null
         for (hop in 0..5) {
             currentCoroutineContext().ensureActive()
             RegistryPolicy.validate(next.url, redirect = hop > 0)
@@ -644,8 +681,11 @@ class ModelRepository internal constructor(
             }
             try {
                 call.execute().use { response ->
+                    // Hugging Face exposes the LFS SHA-256 on the original resolve response.
+                    // The CDN's ETag may instead identify its internal storage object.
+                    if (hop == 0) linkedETag = response.header("X-Linked-ETag")
                     if (!response.isRedirect) {
-                        consume(response)
+                        consume(response, linkedETag ?: response.header("ETag"))
                         return
                     }
                     val redirect = response.header("Location")?.let { next.url.resolve(it) }
@@ -1104,6 +1144,8 @@ class ModelRepository internal constructor(
         private const val UNKNOWN_FAMILY = "GGUF"
         private val GGUF_MAGIC = byteArrayOf(0x47, 0x47, 0x55, 0x46) // "GGUF"
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""")
+        private val UNSATISFIED_RANGE = Regex("""bytes \*/(\d+)""", RegexOption.IGNORE_CASE)
+        private val SHA256_HEX = Regex("[0-9a-fA-F]{64}")
         private val QUANT_REGEX = Regex(
             """(?i)(IQ\d+[_A-Z0-9]*|Q\d+_K(?:_[A-Z0-9]+)?|Q\d+_\d+|Q\d+_K|Q8_0|F16|BF16|F32)""",
         )
