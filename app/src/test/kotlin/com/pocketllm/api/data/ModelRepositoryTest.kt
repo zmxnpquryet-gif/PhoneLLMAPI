@@ -13,6 +13,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -32,6 +33,29 @@ class ModelRepositoryTest {
         limits = ModelStorageLimits(1024, 2048, 1),
         openDocument = { error("not used for downloads") },
     )
+
+    private fun registryDownload(linkedETag: String?, contents: String) = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+            if (request.url.host == "huggingface.co") {
+                response.code(302).message("Found").body("".toResponseBody())
+                    .header("Location", "https://cas-bridge.xethub.hf.co/download")
+                if (linkedETag != null) response.header("X-Linked-ETag", linkedETag)
+            } else {
+                response.header("ETag", sha256("CDN storage key"))
+                val range = request.header("Range")
+                if (range == null) {
+                    response.code(200).message("OK").body(contents.toResponseBody())
+                } else {
+                    assertEquals("bytes=7-", range)
+                    response.code(206).message("Partial Content")
+                        .header("Content-Range", "bytes 7-${contents.lastIndex}/${contents.length}")
+                        .body(contents.drop(7).toResponseBody())
+                }
+            }
+            response.build()
+        }.build()
 
     @Test
     fun catalogResolvesStoredFilenameAndStem() {
@@ -80,6 +104,50 @@ class ModelRepositoryTest {
         repository.cancelAndDeleteDownload(item.ollamaTag)
         assertFalse(part.exists())
         assertFalse(item.ollamaTag in repository.downloads.value)
+    }
+
+    @Test
+    fun mismatchedResumedPrefixOrFullBodyIsDiscardedBeforeSuccess() = runBlocking {
+        val contents = "GGUFnew-data"
+        val linkedETag = "\"${sha256(contents)}\""
+        val part = File(temporary.root, item.fileName + ".part")
+        for (resume in listOf(true, false)) {
+            if (resume) part.writeText("GGUFold")
+            val remote = if (resume) contents else "GGUFbad-data"
+            val repository = repository(registryDownload(linkedETag, remote))
+            repository.scanLocalModels()
+            val statuses = mutableListOf<String>()
+            val failure = assertFailsWith<IOException> {
+                repository.downloadCatalogModel(item).collect { statuses.add(it.status) }
+            }
+            assertTrue(failure.message.orEmpty().contains("SHA-256"))
+            assertFalse("success" in statuses)
+            assertFalse(part.exists())
+            assertFalse(File(temporary.root, item.fileName).exists())
+            assertTrue(repository.localModels.value.isEmpty())
+            assertEquals("failed", repository.downloads.value[item.ollamaTag]?.status)
+        }
+    }
+
+    @Test
+    fun resumedPrefixMatchingRegistryDigestIsInstalled() = runBlocking {
+        val contents = "GGUFnew-data"
+        val part = File(temporary.root, item.fileName + ".part").apply { writeText("GGUFnew") }
+        val repository = repository(registryDownload(sha256(contents), contents))
+        repository.scanLocalModels()
+        repository.downloadCatalogModel(item).collect {}
+        assertEquals(contents, File(temporary.root, item.fileName).readText())
+        assertFalse(part.exists())
+        assertEquals("completed", repository.downloads.value[item.ollamaTag]?.status)
+    }
+
+    @Test
+    fun cdnObjectIdentifierIsNotARegistryDigest() = runBlocking {
+        val contents = "GGUFnew-data"
+        val repository = repository(registryDownload(null, contents))
+        repository.downloadCatalogModel(item).collect {}
+        assertEquals(contents, File(temporary.root, item.fileName).readText())
+        assertEquals("completed", repository.downloads.value[item.ollamaTag]?.status)
     }
 
     @Test
