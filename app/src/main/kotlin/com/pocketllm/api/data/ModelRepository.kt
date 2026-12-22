@@ -7,7 +7,6 @@ import com.pocketllm.api.protocol.ollama.OllamaPullProgress
 import com.pocketllm.api.server.ModelCatalogBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +20,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -29,6 +31,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.Proxy
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
@@ -79,10 +82,17 @@ data class DownloadProgress(
 class ModelRepository(
     context: Context,
     private val onModelsRegistered: (List<ModelDescriptor>) -> Unit = {},
-    private val downloadClient: OkHttpClient = defaultDownloadClient(),
+    downloadClient: OkHttpClient = defaultDownloadClient(),
+    private val limits: ModelStorageLimits = ModelStorageLimits(),
 ) : ModelCatalogBridge {
 
     private val appContext: Context = context.applicationContext
+    private val downloadClient = downloadClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .proxy(Proxy.NO_PROXY)
+        .dns(RegistryPolicy.dns(downloadClient.dns))
+        .build()
 
     /** Directory holding every local `.gguf`, `.part` and `.meta.json` file. */
     val modelsDir: File = File(appContext.filesDir, "models")
@@ -200,19 +210,16 @@ class ModelRepository(
      * the partial file is restarted from zero; HTTP 416 also triggers one clean restart. Progress
      * is emitted every ~256 KiB. The terminal event is `OllamaPullProgress(status = "success")`.
      *
-     * Cancelling collection, or calling [cancelDownload] for the tag, stops the transfer and
-     * leaves the `.part` file in place for a later resume. Errors are rethrown after recording
-     * the failure in [downloads].
+     * A deliberate UI pause preserves resumable progress. Failures and caller cancellations
+     * delete the partial file. The same storage slot covers imports and API/UI downloads.
      */
     fun downloadCatalogModel(item: CatalogModel): Flow<OllamaPullProgress> = channelFlow {
+        RegistryPolicy.validate(item.directDownloadUrl.toHttpUrl(), redirect = false)
         val tag = item.ollamaTag
         val producerJob = kCoroutineContext.job
-        activeDownloads.put(tag, producerJob)?.let { previous ->
-            if (previous !== producerJob) {
-                previous.cancel(CancellationException("Download superseded for $tag"))
-            }
-        }
+        if (!modelWrite.tryLock()) throw IOException("Another model transfer is in progress")
         try {
+            activeDownloads[tag] = producerJob
             _downloads.update { current ->
                 val priorBytes = current[tag]?.downloadedBytes?.coerceAtLeast(0L) ?: 0L
                 current + (tag to DownloadProgress(
@@ -251,23 +258,17 @@ class ModelRepository(
             }
             throw t
         } finally {
-            // Only the producer that still owns the slot may clean it up; a newer download for the
-            // same tag (or pauseDownload / cancelAndDeleteDownload, which remove the entry first)
-            // owns the state now.
-            if (activeDownloads[tag] === producerJob) {
-                activeDownloads.remove(tag)
-                if (!kCoroutineContext.isActive) {
-                    withContext(NonCancellable) {
-                        _downloads.update { current ->
-                            val progress = current[tag] ?: return@update current
-                            if (progress.status == "downloading" || progress.status == "verifying") {
-                                current + (tag to progress.copy(status = "paused", bytesPerSec = 0L))
-                            } else {
-                                current
-                            }
-                        }
+            try {
+                activeDownloads.remove(tag, producerJob)
+                val status = _downloads.value[tag]?.status
+                if (status != "paused" && status != "completed") {
+                    safeModelFile(item.fileName)?.let { target ->
+                        File(target.parentFile, target.name + ".part").delete()
                     }
+                    if (status != "failed" || item.repoId == "direct-url") _downloads.update { it - tag }
                 }
+            } finally {
+                modelWrite.unlock()
             }
         }
     }.flowOn(Dispatchers.IO)
@@ -290,8 +291,10 @@ class ModelRepository(
         job?.cancel(CancellationException("Download paused by user: $tag"))
     }
 
-    /** Alias kept for compatibility; pauses the download while retaining `.part`. */
-    fun cancelDownload(ollamaTag: String) = pauseDownload(ollamaTag)
+    /** Cancellation discards partial data. Only an explicit UI pause keeps it. */
+    fun cancelDownload(ollamaTag: String) {
+        activeDownloads[ollamaTag.trim()]?.cancel()
+    }
 
     /**
      * Cancels an active, paused, or failed download for [ollamaTag], waits for any open file
@@ -325,7 +328,7 @@ class ModelRepository(
 
     /**
      * Ollama-compatible pull entry point. [modelName] can be a catalog tag/display name/file name,
-     * or a direct `http(s)://.../model.gguf` URL (for example a Hugging Face `resolve/main` link).
+     * or a direct HTTPS Hugging Face `resolve` URL.
      * The returned flow ends with an `OllamaPullProgress(status = "success")` event.
      */
     override fun pullModel(modelName: String): Flow<OllamaPullProgress> {
@@ -341,13 +344,14 @@ class ModelRepository(
         }
 
         if (isDirectGgufUrl(query)) {
+            RegistryPolicy.validate(query.toHttpUrl(), redirect = false)
             val fileName = fileNameFromUrl(query)
                 ?: return flow<OllamaPullProgress> {
                     throw IllegalArgumentException("Cannot determine a GGUF file name from URL: $query")
                 }
             // A URL that points at a catalog file keeps the curated metadata (and its tag).
             ModelCatalog.findByFileName(fileName)?.let { catalogModel ->
-                return downloadCatalogModel(catalogModel.copy(directDownloadUrl = query))
+                return downloadCatalogModel(catalogModel)
             }
             val baseName = stripGgufSuffix(fileName)
             val synthetic = CatalogModel(
@@ -393,7 +397,7 @@ class ModelRepository(
     suspend fun importFromUri(uri: Uri, suggestedName: String? = null): Result<ModelDescriptor> =
         withContext(Dispatchers.IO) {
             try {
-                Result.success(doImport(uri, suggestedName))
+                Result.success(modelWrite.withLock { doImport(uri, suggestedName) })
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -476,6 +480,7 @@ class ModelRepository(
 
         val part = File(target.parentFile, target.name + ".part")
         var existing = if (part.exists()) part.length() else 0L
+        limits.checkWrite(limits.fileLimit(modelsDir, part), existing, 0L, modelsDir.usableSpace)
 
         _downloads.update { current ->
             val progress = current[tag] ?: DownloadProgress(tag, item.fileName, 0L, 0L)
@@ -522,12 +527,7 @@ class ModelRepository(
             val request = requestBuilder.build()
 
             var restart = false
-            val call = downloadClient.newCall(request)
-            val cancelHook = currentCoroutineContext().job.invokeOnCompletion { cause ->
-                if (cause != null) call.cancel()
-            }
-            try {
-            call.execute().use { response ->
+            withRegistryResponse(request) { response ->
                 when {
                     response.code == 416 && existing > 0L && allowRestart -> {
                         // The partial file is at or past the remote size and unusable: start over.
@@ -543,7 +543,8 @@ class ModelRepository(
                     )
 
                     response.code == 206 -> {
-                        val startOffset = parseContentRangeStart(response.header("Content-Range")) ?: existing
+                        val startOffset = parseContentRangeStart(response.header("Content-Range"))
+                            ?: throw IOException("Invalid download range")
                         if (startOffset != existing) {
                             // The server picked a different resume offset than requested.
                             if (startOffset > existing) {
@@ -583,9 +584,6 @@ class ModelRepository(
                     )
                 }
             }
-            } finally {
-                cancelHook.dispose()
-            }
             if (restart) continue
         }
 
@@ -601,6 +599,7 @@ class ModelRepository(
         }
         emit(OllamaPullProgress(status = "verifying sha256 digest", total = totalAfter, completed = existing))
 
+        currentCoroutineContext().ensureActive()
         if (!hasGgufMagic(part)) {
             part.delete()
             throw IOException(
@@ -620,6 +619,32 @@ class ModelRepository(
         emit(OllamaPullProgress(status = "success", total = size, completed = size))
     }
 
+    private suspend fun withRegistryResponse(request: Request, consume: suspend (Response) -> Unit) {
+        var next = request
+        for (hop in 0..5) {
+            currentCoroutineContext().ensureActive()
+            RegistryPolicy.validate(next.url, redirect = hop > 0)
+            val call = downloadClient.newCall(next)
+            val cancelHook = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause != null) call.cancel()
+            }
+            try {
+                call.execute().use { response ->
+                    if (!response.isRedirect) {
+                        consume(response)
+                        return
+                    }
+                    val redirect = response.header("Location")?.let { next.url.resolve(it) }
+                        ?: throw IOException("Invalid model registry redirect")
+                    next = next.newBuilder().url(redirect).build()
+                }
+            } finally {
+                cancelHook.dispose()
+            }
+        }
+        throw IOException("Too many model registry redirects")
+    }
+
     /**
      * Streams [response]'s body into [part] in 64 KiB chunks, calling [onProgress] at the start
      * of the transfer, every ~256 KiB and at the end. Returns the total number of bytes now on
@@ -636,6 +661,11 @@ class ModelRepository(
         val body = response.body
         val contentLength = body.contentLength()
         val rangeTotal = parseContentRangeTotal(response.header("Content-Range"))
+        val limit = limits.fileLimit(modelsDir, part)
+        limits.checkWrite(limit, startOffset, contentLength.coerceAtLeast(0L), modelsDir.usableSpace)
+        if (rangeTotal != null) {
+            limits.checkWrite(limit, startOffset, rangeTotal - startOffset, modelsDir.usableSpace)
+        }
         val total = when {
             rangeTotal != null && rangeTotal > 0L -> rangeTotal
             contentLength > 0L -> startOffset + contentLength
@@ -657,6 +687,7 @@ class ModelRepository(
                     val read = input.read(buffer)
                     if (read < 0) break
                     if (read == 0) continue
+                    limits.checkWrite(limit, downloaded, read.toLong(), modelsDir.usableSpace)
                     output.write(buffer, 0, read)
                     downloaded += read
                     bytesSinceEmit += read
@@ -668,6 +699,9 @@ class ModelRepository(
                 output.flush()
             }
         }
+        if ((contentLength >= 0 && downloaded - startOffset != contentLength) ||
+            (rangeTotal != null && rangeTotal != downloaded)
+        ) throw IOException("Incomplete model download")
         onProgress(downloaded, total, bytesPerSecond(downloaded - startOffset, startedNanos))
         return downloaded
     }
@@ -799,7 +833,17 @@ class ModelRepository(
                 ?: throw IOException("Unable to open the selected file")
             input.use { source ->
                 FileOutputStream(temp).use { sink ->
-                    source.copyTo(sink)
+                    val limit = limits.fileLimit(modelsDir, temp)
+                    var written = 0L
+                    val buffer = ByteArray(BUFFER_BYTES)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        limits.checkWrite(limit, written, count.toLong(), modelsDir.usableSpace)
+                        sink.write(buffer, 0, count)
+                        written += count
+                    }
                 }
             }
 
@@ -1034,6 +1078,7 @@ class ModelRepository(
     }
 
     companion object {
+        private val modelWrite = Mutex()
         private const val USER_AGENT = "PocketLLM/1.0 (Android; GGUF downloader)"
         private const val BUFFER_BYTES = 64 * 1024
         private const val EMIT_EVERY_BYTES = 256L * 1024L
@@ -1059,7 +1104,5 @@ private fun defaultDownloadClient(): OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(30, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .writeTimeout(30, TimeUnit.SECONDS)
-    .followRedirects(true)
-    .followSslRedirects(true)
     .retryOnConnectionFailure(true)
     .build()
