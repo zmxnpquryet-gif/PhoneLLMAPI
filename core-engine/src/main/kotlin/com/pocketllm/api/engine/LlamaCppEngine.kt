@@ -9,9 +9,9 @@ import com.pocketllm.api.protocol.stream.ThinkingDelta
 import com.pocketllm.api.protocol.stream.ThinkingStreamParser
 import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import com.pocketllm.api.protocol.token.TokenEstimator
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -25,8 +25,15 @@ import java.nio.CharBuffer
 import java.nio.charset.CharsetDecoder
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+
+enum class InferenceState {
+    UNLOADED,
+    MODEL_LOADED_CONTEXT_READY,
+    MODEL_LOADED_CONTEXT_RELEASED,
+    CONTEXT_RECREATING,
+    GENERATING,
+}
 
 /**
  * [InferenceEngine] backed by a JNI [LlamaBridge].
@@ -59,21 +66,12 @@ class LlamaCppEngine(
 
     override fun isLoaded(): Boolean = loadedInfo != null && activeHandle != INVALID_HANDLE
 
-    override fun currentLoadedInfo(): LoadedModelInfo? {
-        val snapshot = loadedInfo ?: return null
-        val handle = activeHandle
-        if (handle == INVALID_HANDLE) return snapshot
-        val kvTokens = try {
-            bridge.getKvCacheTokenCount(handle)
-        } catch (_: Exception) {
-            snapshot.kvCacheTokens
-        }
-        return if (kvTokens == snapshot.kvCacheTokens) {
-            snapshot
-        } else {
-            snapshot.copy(kvCacheTokens = kvTokens.coerceAtLeast(0))
-        }
-    }
+    @Volatile
+    var inferenceState = InferenceState.UNLOADED
+        private set
+
+    // Published at operation boundaries. Never read the native token vector mid-decode.
+    override fun currentLoadedInfo(): LoadedModelInfo? = loadedInfo
 
     override suspend fun loadModel(
         descriptor: ModelDescriptor,
@@ -88,7 +86,7 @@ class LlamaCppEngine(
 
         val loadedAt = clock()
         val loadStartNs = System.nanoTime()
-        val (handle, metadata, actualConfig) = withContext(ioDispatcher) {
+        val (handle, metadata, actualConfig) = onIoUntilComplete {
             // Try the requested GPU offload first. If the device rejects it (driver issue, or
             // the model does not fit in GPU memory), degrade to partial offload before falling
             // back to the CPU. This keeps GPU acceleration usable for larger GGUFs.
@@ -133,70 +131,96 @@ class LlamaCppEngine(
             activeHandle = handle
             loadedInfo = info
             lastLoadDurationNs = loadDurationNs
+            inferenceState = InferenceState.MODEL_LOADED_CONTEXT_READY
         }
         info
     }
 
-    override suspend fun unloadModel() {
-        operationMutex.withLock {
-            val handle = activeHandle
-            synchronized(stateLock) {
-                activeHandle = INVALID_HANDLE
-                loadedInfo = null
-                lastLoadDurationNs = 0L
-            }
-            if (handle != INVALID_HANDLE) {
-                withContext(ioDispatcher) {
-                    try {
-                        bridge.cancel(handle)
-                    } catch (_: Exception) {
-                        // Best-effort; unloading below still releases the context.
-                    }
-                    bridge.unloadModel(handle)
-                }
-            }
-        }
+    override suspend fun unloadModel() = operationMutex.withLock {
+        releaseCurrentLocked()
     }
 
     override fun updateThreads(decodeThreads: Int, prefillThreads: Int, bigCoreMask: Long) {
-        val handle = activeHandle
-        if (handle == INVALID_HANDLE) return
-        bridge.updateThreads(handle, decodeThreads, prefillThreads, bigCoreMask)
         synchronized(stateLock) {
-            val info = loadedInfo
-            if (info != null && activeHandle == handle) {
-                loadedInfo = info.copy(
-                    config = info.config.copy(
-                        decodeThreads = decodeThreads,
-                        prefillThreads = prefillThreads,
-                        bigCoreMask = bigCoreMask,
-                    ),
-                )
-            }
+            val info = loadedInfo ?: return
+            // Native tuning only writes atomics, even while the context is absent.
+            bridge.updateThreads(activeHandle, decodeThreads, prefillThreads, bigCoreMask)
+            loadedInfo = info.copy(
+                config = info.config.copy(
+                    decodeThreads = decodeThreads,
+                    prefillThreads = prefillThreads,
+                    bigCoreMask = bigCoreMask,
+                ),
+            )
         }
     }
 
-    override fun clearKvCache() {
-        val handle = activeHandle
-        if (handle == INVALID_HANDLE) return
-        bridge.clearKvCache(handle)
-        synchronized(stateLock) {
-            val info = loadedInfo
-            if (info != null && activeHandle == handle) {
-                loadedInfo = info.copy(kvCacheTokens = 0)
+    override suspend fun clearKvCache() = operationMutex.withLock {
+        if (inferenceState != InferenceState.MODEL_LOADED_CONTEXT_READY) return@withLock
+        onIoUntilComplete { bridge.clearKvCache(activeHandle) }
+        updateKvCount(0)
+    }
+
+    /** Opportunistic maintenance must never queue behind a new inference. */
+    suspend fun releaseInferenceContext(): Boolean {
+        if (!operationMutex.tryLock()) return false
+        try {
+            if (!isLoaded()) return false
+            if (inferenceState == InferenceState.MODEL_LOADED_CONTEXT_RELEASED) return true
+            if (!onIoUntilComplete { bridge.releaseInferenceContext(activeHandle) }) return false
+            synchronized(stateLock) {
+                loadedInfo = loadedInfo?.let {
+                    it.copy(kvCacheTokens = 0, estimatedRamBytes = weightBytes(it.descriptor, it.nativeMetadata))
+                }
+                inferenceState = InferenceState.MODEL_LOADED_CONTEXT_RELEASED
             }
+            return true
+        } finally {
+            operationMutex.unlock()
+        }
+    }
+
+    private suspend fun <T> withInferenceContext(
+        block: suspend (Long, LoadedModelInfo) -> T,
+    ): T = operationMutex.withLock {
+        val info = checkNotNull(loadedInfo) { "Load a model before inference" }
+        val handle = activeHandle
+        if (inferenceState == InferenceState.MODEL_LOADED_CONTEXT_RELEASED) {
+            inferenceState = InferenceState.CONTEXT_RECREATING
+            val metadata = try {
+                onIoUntilComplete {
+                    if (!bridge.ensureInferenceContext(handle)) {
+                        throw ModelLoadException(info.descriptor.id, "Failed to recreate inference context")
+                    }
+                    // Rebuilding can fall back to another KV type without changing the load key.
+                    runCatching { bridge.getModelMetadata(handle) }.getOrNull() ?: info.nativeMetadata
+                }
+            } catch (failure: Throwable) {
+                inferenceState = InferenceState.MODEL_LOADED_CONTEXT_RELEASED
+                throw failure
+            }
+            synchronized(stateLock) {
+                loadedInfo = loadedInfo?.copy(
+                    nativeMetadata = metadata,
+                    estimatedRamBytes = estimateRamBytes(info.descriptor, info.config, metadata),
+                )
+            }
+        }
+
+        inferenceState = InferenceState.GENERATING
+        try {
+            block(handle, checkNotNull(loadedInfo))
+        } finally {
+            // withContext waits for synchronous JNI even if the caller was cancelled.
+            val count = runCatching { bridge.getKvCacheTokenCount(handle) }.getOrDefault(0)
+            updateKvCount(count)
+            inferenceState = InferenceState.MODEL_LOADED_CONTEXT_READY
         }
     }
 
     override fun generate(request: GenerationRequest): Flow<GenerationEvent> =
         channelFlow {
-            operationMutex.withLock {
-                val info = loadedInfo
-                val handle = activeHandle
-                if (info == null || handle == INVALID_HANDLE) {
-                    throw IllegalStateException("No model is loaded; load a model before generating")
-                }
-
+            withInferenceContext { handle, info ->
                 val format = resolveFormat(info)
                 val (thinkOpenTag, thinkCloseTag) = PromptTemplateEngine.thinkingTags(format)
                 val messages = buildMessages(request)
@@ -232,7 +256,7 @@ class LlamaCppEngine(
                 }
                 val decoder = StreamingUtf8Decoder()
                 val producer = this
-                val decodeActive = AtomicBoolean(true)
+                var decodeActive = true // guarded by stateLock
                 var channelClosed = false
                 var pendingTokenDelta = 0
 
@@ -257,45 +281,31 @@ class LlamaCppEngine(
                 // Cancellation from the consumer closes the producer channel. This handler runs
                 // immediately and tells native code to stop; the callback then returns false too.
                 producer.invokeOnClose {
-                    if (decodeActive.get()) {
-                        try {
-                            bridge.cancel(handle)
-                        } catch (_: Exception) {
-                            // Consumer is already gone; nothing else to report.
-                        }
+                    synchronized(stateLock) {
+                        if (decodeActive) cancelCurrent()
                     }
                 }
 
                 val startNs = System.nanoTime()
                 val stats = try {
                     withContext(ioDispatcher) {
-                        try {
-                            val callback = NativeTokenCallback { utf8Bytes ->
-                                if (!producer.isActive || channelClosed) return@NativeTokenCallback false
-                                if (stopFilter.isStopped) return@NativeTokenCallback false
+                        val callback = NativeTokenCallback { utf8Bytes ->
+                            if (!producer.isActive || channelClosed) return@NativeTokenCallback false
+                            if (stopFilter.isStopped) return@NativeTokenCallback false
 
-                                val decoded = decoder.decode(utf8Bytes, endOfInput = false)
-                                pendingTokenDelta += 1
-                                val filtered = stopFilter.feed(decoded)
-                                feedFilteredText(filtered)
+                            val decoded = decoder.decode(utf8Bytes, endOfInput = false)
+                            pendingTokenDelta += 1
+                            val filtered = stopFilter.feed(decoded)
+                            feedFilteredText(filtered)
 
-                                // Returning false is the immediate abort signal to the C++ decode
-                                // loop: either a stop sequence matched, or the client went away.
-                                !stopFilter.isStopped && !channelClosed && producer.isActive
-                            }
-                            bridge.generateStream(handle, promptBytes, params, callback)
-                        } finally {
-                            decodeActive.set(false)
+                            // Returning false is the immediate abort signal to the C++ decode
+                            // loop: either a stop sequence matched, or the client went away.
+                            !stopFilter.isStopped && !channelClosed && producer.isActive
                         }
+                        bridge.generateStream(handle, promptBytes, params, callback)
                     }
-                } catch (e: CancellationException) {
-                    decodeActive.set(false)
-                    try {
-                        bridge.cancel(handle)
-                    } catch (_: Exception) {
-                        // Already cancelling.
-                    }
-                    throw e
+                } finally {
+                    synchronized(stateLock) { decodeActive = false }
                 }
 
                 // Flush filter/parser state that was held back for stop-sequence or tag prefix
@@ -330,21 +340,13 @@ class LlamaCppEngine(
                     kvCacheReusedTokens = stats.kvReusedTokens,
                 )
 
-                refreshKvCacheCount(handle, info)
-
                 if (producer.isActive && !channelClosed) {
                     producer.send(GenerationEvent.Done(finishReason, metrics))
                 }
             }
         }.buffer(Channel.UNLIMITED)
 
-    override suspend fun embed(inputs: List<String>): EmbeddingOutput = operationMutex.withLock {
-        val info = loadedInfo
-        val handle = activeHandle
-        if (info == null || handle == INVALID_HANDLE) {
-            throw IllegalStateException("No model is loaded; load a model before embedding")
-        }
-
+    override suspend fun embed(inputs: List<String>): EmbeddingOutput = withInferenceContext { handle, _ ->
         val startNs = System.nanoTime()
         val embeddings = withContext(ioDispatcher) {
             inputs.map { text ->
@@ -353,7 +355,6 @@ class LlamaCppEngine(
         }
         val durationNs = (System.nanoTime() - startNs).coerceAtLeast(0L)
         val promptTokens = inputs.sumOf { TokenEstimator.estimateText(it) }
-        refreshKvCacheCount(handle, info)
 
         EmbeddingOutput(
             embeddings = embeddings,
@@ -364,14 +365,9 @@ class LlamaCppEngine(
 
     override suspend fun evaluateDecision(
         request: SystemOneRequest,
-    ): SystemOneDecisionResult = operationMutex.withLock {
-        val info = loadedInfo
-        val handle = activeHandle
-        if (info == null || handle == INVALID_HANDLE) {
-            throw IllegalStateException("No model is loaded; load a model before evaluating System One decisions")
-        }
+    ): SystemOneDecisionResult = withInferenceContext { handle, info ->
         val format = resolveFormat(info)
-        val result = withContext(ioDispatcher) {
+        withContext(ioDispatcher) {
             SystemOneDecisionEvaluator.evaluateNative(
                 bridge = bridge,
                 handle = handle,
@@ -380,17 +376,13 @@ class LlamaCppEngine(
                 request = request,
             )
         }
-        refreshKvCacheCount(handle, info)
-        result
     }
 
     override fun cancelCurrent() {
-        val handle = activeHandle
-        if (handle == INVALID_HANDLE) return
-        try {
-            bridge.cancel(handle)
-        } catch (_: Exception) {
-            // Cancellation is best-effort; the stream itself will still observe cancellation.
+        synchronized(stateLock) {
+            if (inferenceState == InferenceState.GENERATING) {
+                runCatching { bridge.cancel(activeHandle) }
+            }
         }
     }
 
@@ -509,61 +501,40 @@ class LlamaCppEngine(
     // Lifecycle helpers
     // ---------------------------------------------------------------------------------------------
 
+    // A dispatcher switch can discard a completed JNI result on cancellation (and leak a
+    // newly allocated handle). Finish ownership changes before resuming cancellable work.
+    private suspend fun <T> onIoUntilComplete(block: () -> T): T = withContext(NonCancellable) {
+        withContext(ioDispatcher) { block() }
+    }
+
     private suspend fun releaseCurrentLocked() {
-        val handle = activeHandle
-        if (handle == INVALID_HANDLE) {
-            synchronized(stateLock) {
-                activeHandle = INVALID_HANDLE
-                loadedInfo = null
-                lastLoadDurationNs = 0L
-            }
-            return
-        }
-        synchronized(stateLock) {
+        val handle = synchronized(stateLock) {
+            val previous = activeHandle
             activeHandle = INVALID_HANDLE
             loadedInfo = null
             lastLoadDurationNs = 0L
+            inferenceState = InferenceState.UNLOADED
+            previous
         }
-        withContext(ioDispatcher) {
-            try {
-                bridge.cancel(handle)
-            } catch (_: Exception) {
-                // Best-effort.
-            }
-            bridge.unloadModel(handle)
+        if (handle != INVALID_HANDLE) onIoUntilComplete { bridge.unloadModel(handle) }
+    }
+
+    private fun updateKvCount(count: Int) {
+        synchronized(stateLock) {
+            loadedInfo = loadedInfo?.copy(kvCacheTokens = count.coerceAtLeast(0))
         }
     }
 
-    private suspend fun refreshKvCacheCount(handle: Long, fallbackInfo: LoadedModelInfo) {
-        val kvTokens = try {
-            withContext(ioDispatcher) { bridge.getKvCacheTokenCount(handle) }
-        } catch (_: Exception) {
-            fallbackInfo.kvCacheTokens
-        }
-        synchronized(stateLock) {
-            val current = loadedInfo
-            if (current != null && activeHandle == handle) {
-                loadedInfo = current.copy(kvCacheTokens = kvTokens.coerceAtLeast(0))
-            }
-        }
-    }
+    private fun weightBytes(descriptor: ModelDescriptor, metadata: NativeModelMetadata?): Long =
+        maxOf(descriptor.sizeBytes, metadata?.modelSizeBytes ?: 0L, 0L)
 
     private fun estimateRamBytes(
         descriptor: ModelDescriptor,
         config: ModelLoadConfig,
         metadata: NativeModelMetadata?,
     ): Long {
-        val weightBytes = max(descriptor.sizeBytes, metadata?.modelSizeBytes ?: 0L)
-        val layers = metadata?.layerCount ?: 0
-        val embeddingDim = metadata?.embeddingDim ?: 0
-        if (layers <= 0 || embeddingDim <= 0 || config.contextLength <= 0) {
-            return weightBytes.coerceAtLeast(0L)
-        }
-        // K and V caches, two tensors per layer, one element per embedding dimension.
-        val kvElementsPerToken = layers.toDouble() * embeddingDim.toDouble() * 2.0
-        val kvBytes = (config.contextLength.toDouble() * kvElementsPerToken * config.kvCacheType.bytesPerElem)
-            .toLong()
-        return weightBytes.coerceAtLeast(0L) + kvBytes.coerceAtLeast(0L)
+        val estimate = RamBudgetAdvisor.estimateLoaded(descriptor, config, metadata)
+        return estimate.modelWeightsBytes + estimate.kvCacheBytes
     }
 
     /** UTF-8 decoder that keeps incomplete multi-byte sequences across token callbacks. */

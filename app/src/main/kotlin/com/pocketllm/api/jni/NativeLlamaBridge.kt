@@ -1,5 +1,6 @@
 package com.pocketllm.api.jni
 
+import com.pocketllm.api.engine.KvCacheType
 import com.pocketllm.api.engine.LlamaBridge
 import com.pocketllm.api.engine.ModelLoadConfig
 import com.pocketllm.api.engine.NativeGenParams
@@ -74,6 +75,15 @@ class NativeLlamaBridge : LlamaBridge {
         }
     }
 
+    override fun releaseInferenceContext(handle: Long): Boolean =
+        nativeLoaded && handle != 0L && nativeReleaseInferenceContext(handle)
+
+    override fun ensureInferenceContext(handle: Long): Boolean =
+        nativeLoaded && handle != 0L && nativeEnsureInferenceContext(handle)
+
+    override fun isContextReady(handle: Long): Boolean =
+        nativeLoaded && handle != 0L && nativeIsContextReady(handle)
+
     override fun getModelMetadata(handle: Long): NativeModelMetadata {
         if (!nativeLoaded || handle == 0L) return NativeModelMetadata()
         val fields = try {
@@ -110,6 +120,10 @@ class NativeLlamaBridge : LlamaBridge {
             decisionSepToken = fields.getOrNull(13)?.takeIf { it.isNotBlank() },
             decisionMaskToken = fields.getOrNull(14)?.takeIf { it.isNotBlank() },
             gpuLayers = fields.getOrNull(15)?.toIntOrNull() ?: -1,
+            attentionHeads = fields.getOrNull(16)?.toIntOrNull() ?: 0,
+            kvHeads = fields.getOrNull(17)?.toIntOrNull() ?: 0,
+            effectiveContextLength = fields.getOrNull(18)?.toIntOrNull() ?: 0,
+            effectiveKvCacheType = KvCacheType.entries.find { it.name.equals(fields.getOrNull(19), ignoreCase = true) },
         )
     }
 
@@ -296,6 +310,12 @@ class NativeLlamaBridge : LlamaBridge {
     ): Long
 
     private external fun nativeUnloadModel(handle: Long)
+
+    private external fun nativeReleaseInferenceContext(handle: Long): Boolean
+
+    private external fun nativeEnsureInferenceContext(handle: Long): Boolean
+
+    private external fun nativeIsContextReady(handle: Long): Boolean
 
     private external fun nativeGetModelMetadata(handle: Long): Array<String>?
 

@@ -102,6 +102,24 @@ object RamBudgetAdvisor {
         )
     }
 
+    /** Use the actual KV fallback and grouped-query geometry when reported by the bridge. */
+    internal fun estimateLoaded(
+        descriptor: ModelDescriptor,
+        config: ModelLoadConfig,
+        metadata: NativeModelMetadata?,
+    ): RamEstimate {
+        val heads = metadata?.attentionHeads ?: 0
+        val headDim = if (heads > 0) (metadata?.embeddingDim ?: 0) / heads else 0
+        return estimateBytes(
+            modelSizeBytes = maxOf(descriptor.sizeBytes, metadata?.modelSizeBytes ?: 0L),
+            contextLength = metadata?.effectiveContextLength?.takeIf { it > 0 } ?: config.contextLength,
+            kvCacheType = metadata?.effectiveKvCacheType ?: config.kvCacheType,
+            layerCount = metadata?.layerCount?.takeIf { it > 0 } ?: 28,
+            kvHeads = metadata?.kvHeads?.takeIf { it > 0 } ?: 8,
+            headDim = headDim.takeIf { it > 0 } ?: 128,
+        )
+    }
+
     /**
      * Picks the load configuration for a UI optimization preset.
      *

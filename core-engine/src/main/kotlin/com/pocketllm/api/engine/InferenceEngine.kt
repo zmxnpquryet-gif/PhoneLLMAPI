@@ -22,7 +22,7 @@ interface InferenceEngine {
 
     fun updateThreads(decodeThreads: Int, prefillThreads: Int, bigCoreMask: Long)
 
-    fun clearKvCache()
+    suspend fun clearKvCache()
 
     /**
      * Cold flow of token events followed by a single [GenerationEvent.Done].

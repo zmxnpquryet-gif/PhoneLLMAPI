@@ -84,6 +84,7 @@ class AppContainer(context: Context) {
     val lifecycle: ModelLifecycleManager = ModelLifecycleManager(
         llamaBridge = llamaBridge,
         scheduler = scheduler,
+        memoryProvider = healthMonitor::readMemory,
         defaultConfigProvider = { buildCurrentLoadConfig() },
         preLoadHook = { descriptor ->
             val settings = settingsRepository.settings.value

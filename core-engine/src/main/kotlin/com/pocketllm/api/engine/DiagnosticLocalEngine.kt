@@ -116,7 +116,7 @@ class DiagnosticLocalEngine(
         }
     }
 
-    override fun clearKvCache() {
+    override suspend fun clearKvCache() {
         synchronized(stateLock) {
             val info = loadedInfo ?: return
             loadedInfo = info.copy(kvCacheTokens = 0)
