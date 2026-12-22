@@ -223,8 +223,9 @@ class ModelRepository internal constructor(
      *
      * HTTP `Range` resume is supported: bytes already present in `<fileName>.part` are reused
      * and a `Range: bytes=<size>-` request is sent. If the server ignores the range (HTTP 200)
-     * the partial file is restarted from zero. On HTTP 416 a matching size and full registry
-     * SHA-256 permit finalization, otherwise one clean restart is attempted. Progress
+     * the partial file is restarted from zero. A SHA-256 supplied by Hugging Face is checked
+     * against the entire file, including any resumed prefix. On HTTP 416 a matching size and
+     * full registry SHA-256 permit finalization, otherwise one clean restart is attempted. Progress
      * is emitted every ~256 KiB. The terminal event is `OllamaPullProgress(status = "success")`.
      *
      * A deliberate UI pause preserves resumable progress. Failures and caller cancellations
@@ -530,6 +531,7 @@ class ModelRepository internal constructor(
 
         var allowRestart = true
         var finished = false
+        var expectedSha256: String? = null
         while (!finished) {
             val requestBuilder = Request.Builder()
                 .url(item.directDownloadUrl)
@@ -539,10 +541,11 @@ class ModelRepository internal constructor(
             val request = requestBuilder.build()
 
             var restart = false
-            withRegistryResponse(request) { response, registryETag ->
+            withRegistryResponse(request) { response, linkedETag ->
+                if (response.isSuccessful) expectedSha256 = parseSha256(linkedETag)
                 when {
                     response.code == 416 && existing > 0L && allowRestart -> {
-                        if (verifiedCompletePart(part, existing, response, registryETag)) {
+                        if (verifiedCompletePart(part, existing, response, linkedETag)) {
                             lastTotal = existing
                             finished = true
                         } else {
@@ -622,6 +625,13 @@ class ModelRepository internal constructor(
                 "Downloaded file is not a valid GGUF model (missing 'GGUF' magic header): ${item.fileName}",
             )
         }
+        expectedSha256?.let { expected ->
+            if (!matchesSha256(part, existing, expected)) {
+                part.delete()
+                throw IOException("SHA-256 mismatch for ${item.fileName}")
+            }
+        }
+        currentCoroutineContext().ensureActive()
         if (target.exists()) target.delete()
         if (!part.renameTo(target)) {
             throw IOException("Failed to finalise model file ${target.name}")
@@ -641,14 +651,19 @@ class ModelRepository internal constructor(
         part: File,
         existing: Long,
         response: Response,
-        registryETag: String?,
+        linkedETag: String?,
     ): Boolean {
         val range = response.header("Content-Range") ?: return false
         val total = UNSATISFIED_RANGE.matchEntire(range)?.groupValues?.get(1)?.toLongOrNull()
         if (total != existing || part.length() != existing || !hasGgufMagic(part)) return false
-        val expected = registryETag?.removeSurrounding("\"") ?: return false
-        if (!SHA256_HEX.matches(expected)) return false
+        val expected = parseSha256(linkedETag ?: response.header("ETag")) ?: return false
+        return matchesSha256(part, existing, expected)
+    }
 
+    private fun parseSha256(etag: String?): String? =
+        etag?.removeSurrounding("\"")?.takeIf { SHA256_HEX.matches(it) }
+
+    private suspend fun matchesSha256(part: File, existing: Long, expected: String): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(BUFFER_BYTES)
         var bytes = 0L
@@ -685,7 +700,7 @@ class ModelRepository internal constructor(
                     // The CDN's ETag may instead identify its internal storage object.
                     if (hop == 0) linkedETag = response.header("X-Linked-ETag")
                     if (!response.isRedirect) {
-                        consume(response, linkedETag ?: response.header("ETag"))
+                        consume(response, linkedETag)
                         return
                     }
                     val redirect = response.header("Location")?.let { next.url.resolve(it) }
