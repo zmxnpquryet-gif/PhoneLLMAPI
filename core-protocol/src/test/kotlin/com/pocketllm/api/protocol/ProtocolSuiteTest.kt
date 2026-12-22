@@ -796,6 +796,37 @@ class ProtocolSuiteTest {
     }
 
     @Test
+    fun importedGemma4WithoutTemplateStopsAtItsOwnTurnMarker() {
+        // An imported file named "Gemma 4 E2B IT.gguf" keeps its original, spaced tag.
+        val format = PromptTemplateEngine.detectFormat(
+            "Gemma 4 E2B IT",
+            ModelPromptMetadata(name = "Gemma 4 E2B IT", architecture = "gemma4"),
+        )
+        val filter = StopSequenceFilter(PromptTemplateEngine.defaultStopSequences(format))
+        val output = filter.feed("답변<tu") + filter.feed("rn|>\n<|turn>user") + filter.finish()
+        assertEquals("답변", output)
+        assertEquals("<turn|>", filter.matchedStop)
+        assertEquals("<|channel>thought" to "<channel|>", PromptTemplateEngine.thinkingTags(format))
+    }
+
+    @Test
+    fun spacedGemma4FamilyIsDistinctFromParameterSizeAndRespectsExplicitTemplates() {
+        assertEquals(
+            PromptFormat.GEMMA4,
+            PromptTemplateEngine.detectFormat("local-model", ModelPromptMetadata(architecture = "Gemma 4")),
+        )
+        assertEquals(
+            PromptFormat.GEMMA4,
+            PromptTemplateEngine.detectFormat("local-model", ModelPromptMetadata(name = "Gemma 4 E4B IT")),
+        )
+        assertEquals(PromptFormat.GEMMA, PromptTemplateEngine.detectFormat("Gemma 4B IT"))
+        assertEquals(
+            PromptFormat.GEMMA,
+            PromptTemplateEngine.detectFormat("Gemma 4 E2B IT", ModelPromptMetadata(chatTemplate = "<start_of_turn>")),
+        )
+    }
+
+    @Test
     fun promptFormatDetectionFromGgufChatTemplates() {
         val chatmlTemplate =
             "{% for message in messages %}<|im_start|>{{ message['role'] }}\n{{ message['content'] }}<|im_end|>\n{% endfor %}"

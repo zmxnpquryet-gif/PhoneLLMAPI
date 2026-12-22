@@ -350,38 +350,42 @@ internal fun Route.installOpenAiCompatRoutes(
             try {
                 call.respondOutputStream(contentType = ContentType.Text.EventStream, status = HttpStatusCode.OK) {
                     val writer = this
+                    fun writeChunk(choice: CompletionChoice? = null, usage: Usage? = null) {
+                        val chunk = CompletionResponse(
+                            id = completionId,
+                            created = createdSec,
+                            model = req.model,
+                            choices = listOfNotNull(choice),
+                            usage = usage,
+                        )
+                        writer.writeSse(ProtocolJson.json.encodeToString(CompletionResponse.serializer(), chunk))
+                    }
+
                     try {
+                        var echoPending = req.echo && promptText.isNotEmpty()
                         lifecycle.generate(genReq, keepAliveMs = keepAliveMs).collect { event ->
+                            if (echoPending) {
+                                writeChunk(CompletionChoice(text = promptText, index = 0))
+                                echoPending = false
+                            }
                             when (event) {
                                 is GenerationEvent.Token -> {
                                     if (event.chunk.text.isNotEmpty()) {
-                                        val chunk = CompletionResponse(
-                                            id = completionId,
-                                            created = createdSec,
-                                            model = req.model,
-                                            choices = listOf(CompletionChoice(text = event.chunk.text, index = 0, finishReason = null)),
-                                        )
-                                        writer.writeSse(ProtocolJson.json.encodeToString(CompletionResponse.serializer(), chunk))
+                                        writeChunk(CompletionChoice(text = event.chunk.text, index = 0))
                                     }
                                 }
                                 is GenerationEvent.Done -> {
                                     finalMetrics = event.metrics
-                                    val end = CompletionResponse(
-                                        id = completionId,
-                                        created = createdSec,
-                                        model = req.model,
-                                        choices = listOf(CompletionChoice(text = "", index = 0, finishReason = event.finishReason)),
-                                        usage = if (req.streamOptions?.includeUsage == true) {
-                                            Usage(
+                                    writeChunk(CompletionChoice(text = "", index = 0, finishReason = event.finishReason))
+                                    if (req.streamOptions?.includeUsage == true) {
+                                        writeChunk(
+                                            usage = Usage(
                                                 promptTokens = event.metrics.promptEvalCount,
                                                 completionTokens = event.metrics.evalCount,
                                                 totalTokens = event.metrics.promptEvalCount + event.metrics.evalCount,
-                                            )
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                    writer.writeSse(ProtocolJson.json.encodeToString(CompletionResponse.serializer(), end))
+                                            ),
+                                        )
+                                    }
                                     writer.write(SseFormatter.formatDone().toByteArray(Charsets.UTF_8))
                                     writer.flush()
                                 }
@@ -469,7 +473,7 @@ internal fun Route.installOpenAiCompatRoutes(
             return@post
         }
 
-        val req = call.decodeWireBody(EmbeddingRequest.serializer())
+        val req = call.decodeWireBody(EmbeddingRequest.serializer(), EMBEDDING_BYTES)
         if (!call.checkDeviceGuard(guard, logStore, "POST", "/v1/embeddings", clientIp, req.model, startedMs, isOpenAi = true)) {
             return@post
         }
@@ -482,7 +486,7 @@ internal fun Route.installOpenAiCompatRoutes(
             model = req.model,
             usage = EmbeddingUsage(promptTokens = out.promptTokens, totalTokens = out.promptTokens),
         )
-        call.respondJson(EmbeddingResponse.serializer(), response)
+        call.respondEmbedding(EmbeddingResponse.serializer(), response)
         logStore.record(
             ApiRequestLog(
                 id = UUID.randomUUID().toString(),

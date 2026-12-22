@@ -3,16 +3,15 @@ package com.pocketllm.api.server
 /**
  * Runtime configuration for the embedded PocketLLM HTTP server.
  *
- * The defaults intentionally mirror the Ollama HTTP API defaults (port 11434,
- * no authentication required, wildcard CORS) so that existing clients can talk
- * to the server without extra configuration.
+ * The embedded connector serves HTTP on loopback only. Remote clients must use
+ * an authenticated encrypted tunnel terminating on the device.
  */
 data class ServerConfig(
-    val host: String = "0.0.0.0",
+    val host: String = "127.0.0.1",
     val port: Int = 11434,
-    val requireAuth: Boolean = false,
+    val requireAuth: Boolean = true,
     val apiKeys: Set<String> = emptySet(),
-    val corsAllowedOrigins: List<String> = listOf("*"),
+    val corsAllowedOrigins: List<String> = emptyList(),
     val allowOpenAiCompat: Boolean = true,
     val allowModelPull: Boolean = true,
     val maxQueueSize: Int = 8,

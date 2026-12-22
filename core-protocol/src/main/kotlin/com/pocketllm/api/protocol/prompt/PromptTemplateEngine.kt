@@ -85,6 +85,9 @@ object PromptTemplateEngine {
         else -> null
     }
 
+    // Imported GGUF names can contain spaces. "Gemma 4B" is a size, not a family version.
+    private val gemma4Name = Regex("""gemma(?:[-_]?4|\s+4\b)""")
+
     private fun formatFromModelName(lower: String): PromptFormat? {
         // DeepSeek-R1 distills inherit the chat format of their base (student) model.
         if (lower.contains("distill") && lower.contains("deepseek")) {
@@ -102,7 +105,7 @@ object PromptTemplateEngine {
             lower.contains("qwen") || lower.contains("smol") || lower.contains("lfm3") || lower.contains("lfm2") ->
                 PromptFormat.CHATML
             lower.contains("deepseek") -> PromptFormat.DEEPSEEK
-            lower.contains("gemma4") || lower.contains("gemma-4") || lower.contains("gemma_4") -> PromptFormat.GEMMA4
+            gemma4Name.containsMatchIn(lower) -> PromptFormat.GEMMA4
             lower.contains("gemma") -> PromptFormat.GEMMA
             lower.contains("exaone") -> PromptFormat.EXAONE
             lower.contains("granite") -> PromptFormat.GRANITE
@@ -119,7 +122,7 @@ object PromptTemplateEngine {
         return when {
             arch.contains("qwen") || arch.contains("smol") || arch.contains("lfm") -> PromptFormat.CHATML
             arch.contains("deepseek") -> PromptFormat.DEEPSEEK
-            arch.contains("gemma4") -> PromptFormat.GEMMA4
+            gemma4Name.containsMatchIn(arch) -> PromptFormat.GEMMA4
             arch.contains("gemma") -> PromptFormat.GEMMA
             arch.contains("exaone") -> PromptFormat.EXAONE
             arch.contains("granite") -> PromptFormat.GRANITE

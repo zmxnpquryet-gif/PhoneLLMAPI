@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -81,6 +80,11 @@ class ModelLifecycleManager(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val diagnosticTokenDelayMs: Long = 10L,
 ) {
+    /** Apply server queue changes to the same slot used for local inference. */
+    fun updateQueueLimits(maxQueueSize: Int, queueTimeoutMs: Long) {
+        scheduler.updateLimits(maxQueueSize, queueTimeoutMs)
+    }
+
     private val loadMutex = Mutex()
 
     private val stateLock = Any()
@@ -111,6 +115,9 @@ class ModelLifecycleManager(
 
     /** Detailed info for [activeEngine]; guarded by [stateLock]. */
     private var activeInfo: LoadedModelInfo? = null
+
+    /** The selected offload budget while [activeInfo] is present, before native fallback. */
+    private var requestedGpuLayers = 0
 
     /** Monotonic token identifying the current load; invalidates stale keep-alive timers. */
     private var loadSequence: Long = 0L
@@ -175,6 +182,17 @@ class ModelLifecycleManager(
         return null
     }
 
+    /** Return only locally selected allocation settings for this model. */
+    fun localLoadConfig(modelId: String): ModelLoadConfig {
+        val model = findModel(modelId) ?: throw ModelNotFoundException(modelId)
+        return synchronized(stateLock) {
+            activeInfo?.takeIf { it.descriptor.id == model.id }?.let(::requestedConfigLocked)
+        } ?: defaultConfigProvider()
+    }
+
+    private fun requestedConfigLocked(info: LoadedModelInfo): ModelLoadConfig =
+        info.config.copy(gpuLayers = requestedGpuLayers)
+
     /**
      * Ensures [modelId] is loaded and returns the engine plus its current info.
      *
@@ -214,9 +232,13 @@ class ModelLifecycleManager(
             val engine = activeEngine
             val info = activeInfo
             if (engine != null && info != null && info.descriptor.id == descriptor.id &&
-                (requestedConfig == null || sameKeyConfig(info.config, requestedConfig))
+                (requestedConfig == null || sameKeyConfig(requestedConfigLocked(info), requestedConfig))
             ) {
-                val baseInfo = if (requestedConfig != null) info.copy(config = requestedConfig) else info
+                // On a cache hit the native offload count cannot change, even if a
+                // previous GPU request fell back to fewer layers or CPU execution.
+                val baseInfo = if (requestedConfig == null) info else {
+                    info.copy(config = requestedConfig.copy(gpuLayers = info.config.gpuLayers))
+                }
                 val updatedInfo = applyKeepAliveLocked(
                     info = baseInfo,
                     keepAliveMs = normalizedKeepAlive,
@@ -261,15 +283,7 @@ class ModelLifecycleManager(
                 _loadedModel.value = null
                 previous
             }
-            if (engineToUnload != null) {
-                try {
-                    engineToUnload.unloadModel()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // Best effort: the engine is being replaced regardless.
-                }
-            }
+            if (engineToUnload != null) releaseEngineBestEffort(engineToUnload)
 
             preLoadHook?.let { hook ->
                 try {
@@ -313,6 +327,7 @@ class ModelLifecycleManager(
                     )
                     loadSequence += 1L
                     activeEngine = engine
+                    requestedGpuLayers = effectiveConfig.gpuLayers
                     activeInfo = finalInfo
                     _loadedModel.value = finalInfo
                     _lastLoadDurationNs.value = loadDurationNs
@@ -435,8 +450,7 @@ class ModelLifecycleManager(
                     outcome.engine.generate(request).collect { event -> emit(event) }
                 } finally {
                     currentInferenceEngine.compareAndSet(outcome.engine, null)
-                    val cancelled = !coroutineContext.isActive
-                    finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                    finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
                 }
             }
         }
@@ -452,6 +466,14 @@ class ModelLifecycleManager(
         inputs: List<String>,
         keepAliveMs: Long = DEFAULT_KEEP_ALIVE_MS,
     ): EmbeddingOutput {
+        require(inputs.size in 1..32) { "Provide between 1 and 32 embedding inputs" }
+        var totalBytes = 0
+        for (input in inputs) {
+            val bytes = input.toByteArray(Charsets.UTF_8).size
+            require(bytes <= 8192) { "Embedding input exceeds 8192 bytes" }
+            totalBytes += bytes
+            require(totalBytes <= 32768) { "Combined embedding inputs exceed 32768 bytes" }
+        }
         val normalizedKeepAlive = normalizeKeepAlive(keepAliveMs)
         return scheduler.withInferenceSlot(
             onCancelRunning = { cancelActiveInference() },
@@ -464,11 +486,14 @@ class ModelLifecycleManager(
             )
             currentInferenceEngine.set(outcome.engine)
             try {
+                val dimensions = outcome.info.nativeMetadata?.embeddingDim ?: 0
+                require(dimensions > 0 && dimensions <= MAX_EMBEDDING_VALUES / inputs.size) {
+                    "Unknown or excessive embedding dimensions. Request a smaller batch."
+                }
                 outcome.engine.embed(inputs)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
-                val cancelled = !coroutineContext.isActive
-                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
             }
         }
     }
@@ -496,8 +521,7 @@ class ModelLifecycleManager(
                 outcome.engine.evaluateDecision(request)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
-                val cancelled = !coroutineContext.isActive
-                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
             }
         }
     }
@@ -560,18 +584,11 @@ class ModelLifecycleManager(
     private suspend fun finishKeepAliveAfterRequest(
         sequence: Long,
         keepAliveMs: Long,
-        cancelled: Boolean,
     ) {
         if (keepAliveMs <= 0L) {
-            if (cancelled) {
-                // The caller is cancelled, so do the unload from the manager scope: it waits for
-                // the scheduler slot to be released, then unloads only this load generation.
-                scope.launch { unloadFromKeepAliveTimer(sequence) }
-            } else {
-                withContext(NonCancellable) {
-                    unloadIfSequence(sequence)
-                }
-            }
+            // The request still owns the slot. Release its model before another
+            // request can reuse it, even when the collector has been cancelled.
+            withContext(NonCancellable) { unloadIfSequence(sequence) }
         } else {
             // Idle timeout starts when the request finishes (Ollama keep_alive semantics).
             touchKeepAlive(keepAliveMs)
@@ -601,7 +618,7 @@ class ModelLifecycleManager(
                         activeInfo != null && loadSequence == sequence
                     }
                     if (shouldUnload) {
-                        unloadLocked()
+                        unloadLocked(expiringTimer = coroutineContext[Job])
                     }
                 }
             }
@@ -617,9 +634,11 @@ class ModelLifecycleManager(
     }
 
     /** Must be called with [loadMutex] held (or from [shutdown], which is terminal). */
-    private suspend fun unloadLocked() {
+    private suspend fun unloadLocked(expiringTimer: Job? = null) {
         val engine: InferenceEngine? = synchronized(stateLock) {
-            keepAliveJob?.cancel()
+            // A refresh can replace the timer while it waits for the inference slot.
+            if (expiringTimer != null && keepAliveJob !== expiringTimer) return
+            if (expiringTimer == null) keepAliveJob?.cancel()
             keepAliveJob = null
             val previous = activeEngine
             activeEngine = null
@@ -628,15 +647,7 @@ class ModelLifecycleManager(
             _loadedModel.value = null
             previous
         }
-        if (engine != null) {
-            try {
-                engine.unloadModel()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // State is already cleared; surface nothing from a best-effort unload.
-            }
-        }
+        if (engine != null) releaseEngineBestEffort(engine)
     }
 
     /**
@@ -752,7 +763,8 @@ class ModelLifecycleManager(
      * are deliberately excluded: they can be applied live via [InferenceEngine.updateThreads].
      */
     private fun sameKeyConfig(a: ModelLoadConfig, b: ModelLoadConfig): Boolean =
-        a.contextLength == b.contextLength &&
+        a.gpuLayers == b.gpuLayers &&
+            a.contextLength == b.contextLength &&
             a.batchSize == b.batchSize &&
             a.ubatchSize == b.ubatchSize &&
             a.kvCacheType == b.kvCacheType &&
