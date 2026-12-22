@@ -171,7 +171,7 @@ Shizuku 없이도 100% 정상 동작하며, Shizuku가 준비된 상태에서 �
 adb install -r PhoneLLMAPI-v*-arm64-release.apk
 ```
 
-> **v1.1.1 이하 또는 기존 legacy 버전을 사용 중이라면** 같은 디버그 키로 서명된 `PhoneLLMAPI-v<version>-arm64-legacy-upgrade.apk`를 설치하세요. Android는 서명이 같아야 업데이트할 수 있습니다. 앱을 삭제하면 앱 데이터와 다운로드한 모델도 지워집니다.
+> **v2.5.1 이하에서 v2.5.2로 옮기시나요?** v2.5.2부터 새 서명 키를 사용합니다. 앱 밖에 있는 원본 GGUF 파일을 따로 보관하고, 앱에서 다운로드한 모델 이름을 기록해 두세요. 기존 앱을 삭제하면 설정, API 키, 앱에 저장된 모델이 지워집니다. v2.5.2를 설치한 뒤 모델을 다시 가져오거나 다운로드하세요. 이후 버전은 새 키를 이어서 사용합니다.
 
 ### 2. 서버 시작
 
@@ -350,6 +350,8 @@ cd PhoneLLMAPI
 > 서브모듈 없이 클론했다면 `git submodule update --init --recursive`를 먼저 실행하세요. 첫 Vulkan 빌드는 Khronos Vulkan-Headers `v1.3.275`(SHA-256 고정)를 CMake 빌드 디렉터리로 내려받습니다.
 
 릴리스 서명은 환경 변수 `POCKETLLM_KEYSTORE_PATH`, `POCKETLLM_KEYSTORE_PASSWORD`, `POCKETLLM_KEY_ALIAS`, `POCKETLLM_KEY_PASSWORD`(또는 같은 이름의 Gradle 프로퍼티 `pocketllm.*`)가 모두 설정되어 있을 때 적용됩니다. 서명 설정 없이 빌드하면 서명되지 않은 APK가 생성됩니다. 기존 앱을 업데이트하려면 동일한 키로 서명해야 합니다.
+
+v2.5.2부터 사용하는 공식 Android 서명 인증서의 SHA-256 지문은 `bb392b32f956823af0e364be362d6f2e03dd3f0503762e8869939b021a8e2bc7`입니다. 키스토어와 비밀번호는 각각 비공개로 백업하세요.
 
 ---
 

@@ -203,7 +203,7 @@ For a new installation or an update to a release-signed build, download `PhoneLL
 adb install -r PhoneLLMAPI-v*-arm64-release.apk
 ```
 
-> **Updating from v1.1.1 or earlier, or a previous legacy build?** Use `PhoneLLMAPI-v<version>-arm64-legacy-upgrade.apk` to keep the original debug signature. Android requires matching signatures for updates. Uninstalling deletes app data and downloaded models.
+> **Upgrading to v2.5.2 from v2.5.1 or earlier?** v2.5.2 starts a new signing identity. Keep copies of your original GGUF files outside the app and note which models you downloaded. Then uninstall the old app, install v2.5.2 and import or download the models again. Uninstalling clears the app’s settings, keys and stored models. Upgrades from v2.5.2 onward use the new signing key.
 
 ### 2. Start the server
 
@@ -527,6 +527,8 @@ cd PhoneLLMAPI
 ### Release signing
 
 Release builds are signed with your keystore when these environment variables (or Gradle properties) are set. Without signing settings the release APK is unsigned. An in-place update needs the same signing key as the installed app.
+
+The official Android signing certificate from v2.5.2 has the SHA-256 fingerprint `bb392b32f956823af0e364be362d6f2e03dd3f0503762e8869939b021a8e2bc7`. Store the keystore and password in separate private backups.
 
 | Environment variable | Gradle property |
 |---|---|
