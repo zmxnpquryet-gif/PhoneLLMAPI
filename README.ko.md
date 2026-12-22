@@ -39,6 +39,7 @@
 
 | 버전 | 핵심 |
 |---|---|
+| **v2.5.2** | 루프백과 인증을 기본으로 적용하고 API 키 교체 · 요청 및 모델 다운로드 용량 제한 · 클립보드 키 복사 제거 |
 | **v2.5.1** | **설정 → 테마**에서 기본 Material과 Miuix 중 선택 · 설정 화면에 별도 테마 적용 · 앱을 다시 열어도 선택 유지 |
 | **v1.2.5** | Material 3 Expressive와 Miuix로 5개 탭 개편 · 넓은 화면에서 왼쪽 탐색 메뉴 지원 · 탭 이동 시 입력 초안과 스크롤 위치 유지 · 테스트 채팅과 모델 다운로드 중 화면 갱신 횟수 감소 |
 | **v1.2.4** | HTTP **포트 워치독**(5초 상태 점검 · 15초 TCP 프로브 · 15초 쿨다운 · 로드된 모델 유지한 채 재바인딩) · 엄격한 모델 ID 해석(접두사/패밀리 폴백 제거, 없으면 404) · Vulkan 64 → 32 → 16 → 8 → CPU 점진 오프로드(`GPU ALL` / `GPU 32L` / `CPU` 표시) · Ktor 유휴 타임아웃 3,600초 |
@@ -164,13 +165,13 @@ Shizuku 없이도 100% 정상 동작하며, Shizuku가 준비된 상태에서 �
 
 ### 1. 설치
 
-처음 설치하거나 기존 정식 서명 버전을 업데이트하려면 [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest)에서 `PhoneLLMAPI-v2.5.1-arm64-release.apk`를 받으세요. 휴대폰에서 파일을 열거나 ADB로 설치할 수 있습니다.
+처음 설치하거나 기존 정식 서명 버전을 업데이트하려면 [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases)에서 `PhoneLLMAPI-v<version>-arm64-release.apk`를 받으세요. 휴대폰에서 파일을 열거나 선택한 APK만 들어 있는 폴더에서 ADB로 설치할 수 있습니다.
 
 ```bash
-adb install -r PhoneLLMAPI-v2.5.1-arm64-release.apk
+adb install -r PhoneLLMAPI-v*-arm64-release.apk
 ```
 
-> **v1.1.1 이하 또는 기존 legacy 버전을 사용 중이라면** 같은 디버그 키로 서명된 `PhoneLLMAPI-v2.5.1-arm64-legacy-upgrade.apk`를 설치하세요. Android는 서명이 같아야 업데이트할 수 있습니다. 앱을 삭제하면 앱 데이터와 다운로드한 모델도 지워집니다.
+> **v1.1.1 이하 또는 기존 legacy 버전을 사용 중이라면** 같은 디버그 키로 서명된 `PhoneLLMAPI-v<version>-arm64-legacy-upgrade.apk`를 설치하세요. Android는 서명이 같아야 업데이트할 수 있습니다. 앱을 삭제하면 앱 데이터와 다운로드한 모델도 지워집니다.
 
 ### 2. 서버 시작
 
@@ -348,7 +349,7 @@ cd PhoneLLMAPI
 
 > 서브모듈 없이 클론했다면 `git submodule update --init --recursive`를 먼저 실행하세요. 첫 Vulkan 빌드는 Khronos Vulkan-Headers `v1.3.275`(SHA-256 고정)를 CMake 빌드 디렉터리로 내려받습니다.
 
-릴리스 서명은 환경 변수 `POCKETLLM_KEYSTORE_PATH`, `POCKETLLM_KEYSTORE_PASSWORD`, `POCKETLLM_KEY_ALIAS`, `POCKETLLM_KEY_PASSWORD`(또는 같은 이름의 Gradle 프로퍼티 `pocketllm.*`)가 있을 때 적용되며, 없으면 debug 키스토어로 폴백합니다.
+릴리스 서명은 환경 변수 `POCKETLLM_KEYSTORE_PATH`, `POCKETLLM_KEYSTORE_PASSWORD`, `POCKETLLM_KEY_ALIAS`, `POCKETLLM_KEY_PASSWORD`(또는 같은 이름의 Gradle 프로퍼티 `pocketllm.*`)가 모두 설정되어 있을 때 적용됩니다. 서명 설정 없이 빌드하면 서명되지 않은 APK가 생성됩니다. 기존 앱을 업데이트하려면 동일한 키로 서명해야 합니다.
 
 ---
 
@@ -365,7 +366,7 @@ cd PhoneLLMAPI
 | 네이티브 코어 | `ggml-org/llama.cpp` master 서브모듈(1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | 빌드 | Gradle 9.3.1, AGP 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| 앱 버전 | `2.5.1` (versionCode 12) |
+| 앱 버전 | `2.5.2` (versionCode 13) |
 
 ---
 

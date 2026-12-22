@@ -41,6 +41,7 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 
 | Version | Highlights |
 |---|---|
+| **v2.5.2** | Require authenticated local HTTP, rotate existing API keys, bound requests and model downloads, and retire clipboard key copying |
 | **v2.5.1** | Choose Material (default) or Miuix in **Settings → Theme** · set a separate style for Settings · keep theme choices across launches |
 | **v1.2.5** | Redesigned all five tabs with Material 3 Expressive and Miuix · navigation rail on wide screens · preserved drafts and scroll positions · fewer UI updates during chat and model downloads |
 | **v1.2.4** | HTTP **port watchdog** (5 s state monitor, 15 s TCP port probe, 15 s cooldown, in-place rebind without dropping the loaded model) · strict model-ID resolution (no more silent prefix/family fallback; 404 instead) · progressive Vulkan offload 64 → 32 → 16 → 8 → CPU with `GPU ALL` / `GPU 32L` / `CPU` reporting · Ktor idle timeout raised to 3,600 s |
@@ -196,13 +197,13 @@ The app is fully functional without Shizuku; everything below activates only whe
 
 ### 1. Install the app
 
-For a new installation or an update to a release-signed build, download `PhoneLLMAPI-v2.5.1-arm64-release.apk` from [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest). Open the APK on the phone or use ADB.
+For a new installation or an update to a release-signed build, download `PhoneLLMAPI-v<version>-arm64-release.apk` from [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases). Open the APK on the phone or use ADB in a folder containing only the selected APK.
 
 ```bash
-adb install -r PhoneLLMAPI-v2.5.1-arm64-release.apk
+adb install -r PhoneLLMAPI-v*-arm64-release.apk
 ```
 
-> **Updating from v1.1.1 or earlier, or a previous legacy build?** Use `PhoneLLMAPI-v2.5.1-arm64-legacy-upgrade.apk` to keep the original debug signature. Android requires matching signatures for updates. Uninstalling deletes app data and downloaded models.
+> **Updating from v1.1.1 or earlier, or a previous legacy build?** Use `PhoneLLMAPI-v<version>-arm64-legacy-upgrade.apk` to keep the original debug signature. Android requires matching signatures for updates. Uninstalling deletes app data and downloaded models.
 
 ### 2. Start the server
 
@@ -525,7 +526,7 @@ cd PhoneLLMAPI
 
 ### Release signing
 
-Release builds are signed with your keystore when these environment variables (or Gradle properties) are present; otherwise the build falls back to the local debug keystore.
+Release builds are signed with your keystore when these environment variables (or Gradle properties) are set. Without signing settings the release APK is unsigned. An in-place update needs the same signing key as the installed app.
 
 | Environment variable | Gradle property |
 |---|---|
@@ -558,7 +559,7 @@ Release builds are signed with your keystore when these environment variables (o
 | Native core | `ggml-org/llama.cpp` master submodule (llama.cpp 1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | Build | Gradle 9.3.1, Android Gradle Plugin 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| App version | `2.5.1` (versionCode 12) |
+| App version | `2.5.2` (versionCode 13) |
 
 ---
 
