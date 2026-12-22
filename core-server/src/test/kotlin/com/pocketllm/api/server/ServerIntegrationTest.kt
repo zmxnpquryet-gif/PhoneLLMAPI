@@ -24,6 +24,9 @@ import io.ktor.client.request.get
 import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.options
+import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -40,6 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
 
 class ServerIntegrationTest {
 
@@ -480,23 +484,118 @@ class ServerIntegrationTest {
     }
 
     @Test
-    fun `Wildcard 0_0_0_0 dual-stack server accepts IPv4 loopback connections reliably`() = runBlocking {
+    fun `HTTP refuses wildcard binding before any socket is opened`() {
         val lifecycle = createLifecycle()
-        val server = LlmApiServer(
-            lifecycle = lifecycle,
-            initialConfig = ServerConfig(host = "0.0.0.0", port = 0, requireAuth = false),
-        )
-        val http = HttpClient(CIO)
+        val server = LlmApiServer(lifecycle)
+        assertEquals("127.0.0.1", server.currentConfig.host)
+        assertTrue(server.currentConfig.requireAuth)
+        assertTrue(server.currentConfig.corsAllowedOrigins.isEmpty())
         try {
-            server.start()
-            val port = server.resolvedPort()
-            assertTrue(port > 0)
-            val resp = http.get("http://127.0.0.1:$port/health")
-            assertEquals(HttpStatusCode.OK, resp.status)
+            for (host in listOf("0.0.0.0", "::", "", "*")) {
+                assertFailsWith<IllegalArgumentException> { server.start(ServerConfig(host = host, port = 0)) }
+            }
         } finally {
-            http.close()
             server.stop()
             lifecycle.shutdown()
         }
+    }
+
+    @Test
+    fun `public health is constant and valid key unlocks readiness`() = testApplication {
+        val lifecycle = createLifecycle()
+        application {
+            configurePocketLlmApi(lifecycle, { ServerConfig(apiKeys = setOf("test-key")) })
+        }
+        for (path in listOf("/health", "/v1/health")) {
+            assertEquals("""{"status":"ok"}""", client.get(path).bodyAsText())
+            assertEquals("""{"status":"ok"}""", client.get(path) { header("X-API-Key", "wrong") }.bodyAsText())
+            assertTrue(client.get(path) { header("X-API-Key", "test-key") }.bodyAsText().contains("installed_models"))
+        }
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun `CORS is absent by default and wildcard is opt in`() {
+        for (enabled in listOf(false, true)) testApplication {
+            val lifecycle = createLifecycle()
+            val origins = if (enabled) listOf("*") else emptyList()
+            application {
+                configurePocketLlmApi(lifecycle, { ServerConfig(corsAllowedOrigins = origins) })
+            }
+            val origin = "https://client.example"
+            val preflight = client.options("/api/chat") {
+                header(HttpHeaders.Origin, origin)
+                header(HttpHeaders.AccessControlRequestMethod, "POST")
+                header(HttpHeaders.AccessControlRequestHeaders, "authorization,content-type")
+            }
+            val response = client.get("/health") { header(HttpHeaders.Origin, origin) }
+            for (result in listOf(preflight, response)) {
+                assertEquals(if (enabled) "*" else null, result.headers[HttpHeaders.AccessControlAllowOrigin])
+            }
+            lifecycle.shutdown()
+        }
+    }
+
+    @Test
+    fun `rate limits use peer address or verified key and bucket storage is bounded`() {
+        val limiter = ClientRateLimiter { 1 }
+        repeat(1024) { assertTrue(limiter.check("client-$it", 0).allowed) }
+        assertFalse(limiter.check("overflow", 0).allowed)
+        assertTrue(limiter.check("new", 700_000).allowed)
+        for (auth in listOf(false, true)) testApplication {
+            val lifecycle = createLifecycle()
+            val keys = setOf("shared-prefix-first", "shared-prefix-second")
+            application {
+                configurePocketLlmApi(lifecycle, { ServerConfig(requireAuth = auth, apiKeys = keys, rateLimitRpm = 1) })
+            }
+            val first = client.get("/api/tags") { header("X-API-Key", keys.first()) }
+            assertEquals(HttpStatusCode.OK, first.status)
+            val second = client.get("/api/tags") { header(HttpHeaders.Authorization, "Bearer ${keys.last()}") }
+            assertEquals(if (auth) HttpStatusCode.OK else HttpStatusCode.TooManyRequests, second.status)
+            lifecycle.shutdown()
+        }
+    }
+
+    @Test
+    fun `body budgets apply before JSON parsing with and without Content-Length`() = testApplication {
+        val lifecycle = createLifecycle()
+        application { configurePocketLlmApi(lifecycle, { ServerConfig(requireAuth = false) }) }
+        for ((path, limit) in listOf("/api/show" to 8192, "/v1/embeddings" to 65536, "/api/chat" to 262144)) {
+            val bytes = ByteArray(limit + 1) { ' '.code.toByte() }
+            assertEquals(HttpStatusCode.PayloadTooLarge, client.post(path) { setBody(bytes) }.status)
+            val unknownSize = object : OutgoingContent.ReadChannelContent() {
+                override fun readFrom() = ByteReadChannel(bytes)
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, client.post(path) { setBody(unknownSize) }.status)
+        }
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun `embedding inputs and remote load settings are checked before model changes`() = testApplication {
+        val lifecycle = createLifecycle()
+        application { configurePocketLlmApi(lifecycle, { ServerConfig(requireAuth = false) }) }
+        for (path in listOf("/api/embed", "/v1/embeddings")) {
+            for (input in listOf(List(33) { "" }, listOf("가".repeat(3000)), List(5) { "a".repeat(7000) })) {
+                val items = input.joinToString(",") { "\"$it\"" }
+                val response = client.post(path) {
+                    setBody("""{"model":"$DIAGNOSTIC_MODEL_ID","input":[$items]}""")
+                }
+                assertEquals(HttpStatusCode.BadRequest, response.status)
+                assertEquals(null, lifecycle.loadedModel.value)
+            }
+        }
+        lifecycle.ensureLoaded(DIAGNOSTIC_MODEL_ID, keepAliveMs = Long.MAX_VALUE)
+        val previous = lifecycle.loadedModel.value
+        for (path in listOf("/api/chat", "/api/generate")) {
+            for (parameter in listOf("num_ctx", "num_batch")) {
+                val response = client.post(path) {
+                    setBody("""{"model":"$DIAGNOSTIC_MODEL_ID","messages":[],"prompt":"","options":{"$parameter":131072},"keep_alive":0}""")
+                }
+                assertEquals(HttpStatusCode.BadRequest, response.status)
+                assertEquals(previous, lifecycle.loadedModel.value)
+            }
+        }
+        lifecycle.shutdown()
     }
 }

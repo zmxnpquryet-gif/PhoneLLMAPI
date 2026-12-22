@@ -23,7 +23,6 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
-import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
@@ -33,7 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.SerializationException
-import java.io.File
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicReference
 
 /** Live lifecycle state of the embedded Ktor CIO server. */
@@ -58,9 +57,9 @@ fun Application.configurePocketLlmApi(
     catalogBridge: ModelCatalogBridge = UnsupportedModelCatalogBridge,
     rateLimiter: ClientRateLimiter = ClientRateLimiter { configProvider().rateLimitRpm },
 ) {
-    install(CORS) {
-        val origins = configProvider().corsAllowedOrigins
-        if (origins.isEmpty() || origins.contains("*")) {
+    val origins = configProvider().corsAllowedOrigins
+    if (origins.isNotEmpty()) install(CORS) {
+        if (origins.contains("*")) {
             anyHost()
         } else {
             origins.forEach { origin ->
@@ -92,6 +91,14 @@ fun Application.configurePocketLlmApi(
     }
 
     install(StatusPages) {
+        exception<BodyLimitExceeded> { call, cause ->
+            val msg = "Request exceeds ${cause.limit} bytes"
+            if (call.isOpenAiPath()) {
+                call.respondOpenAiError(HttpStatusCode.PayloadTooLarge, msg, type = "invalid_request_error")
+            } else {
+                call.respondOllamaError(HttpStatusCode.PayloadTooLarge, msg)
+            }
+        }
         exception<ModelNotFoundException> { call, cause ->
             val msg = cause.message ?: "model not found"
             if (call.isOpenAiPath()) {
@@ -176,19 +183,39 @@ fun Application.configurePocketLlmApi(
         }
     }
 
-    // Authentication and per-client token-bucket rate limiting for /api/* and /v1/*.
+    // Bound processing before any body is read, including simultaneous streaming requests.
+    val slots = Semaphore(16)
+    intercept(ApplicationCallPipeline.Plugins) {
+        if (!slots.tryAcquire()) {
+            call.response.header(HttpHeaders.RetryAfter, "2")
+            if (call.isOpenAiPath()) {
+                call.respondOpenAiError(HttpStatusCode.ServiceUnavailable, "Server busy", type = "server_error")
+            } else {
+                call.respondOllamaError(HttpStatusCode.ServiceUnavailable, "Server busy")
+            }
+            finish()
+            return@intercept
+        }
+        try {
+            proceed()
+        } finally {
+            slots.release()
+        }
+    }
+
+    // Protect all routes except explicit liveness checks and CORS preflight.
     intercept(ApplicationCallPipeline.Plugins) {
         val path = call.request.path()
         val method = call.request.httpMethod
         if (method == HttpMethod.Options) return@intercept
         if (path == "/" || path == "/health" || path == "/v1/health") return@intercept
-        if (!path.startsWith("/api/") && !path.startsWith("/v1/")) return@intercept
 
         val cfg = configProvider()
         val authHeader = call.request.headers[HttpHeaders.Authorization]
         val xApiKey = call.request.headers["X-API-Key"]
 
-        if (!ApiKeyAuthenticator.isAuthorized(authHeader, xApiKey, cfg)) {
+        val keyIndex = if (cfg.requireAuth) ApiKeyAuthenticator.verifiedKeyIndex(authHeader, xApiKey, cfg) else null
+        if (cfg.requireAuth && keyIndex == null) {
             call.response.header(HttpHeaders.WWWAuthenticate, "Bearer realm=\"pocketllm\"")
             val msg = "Invalid or missing API key"
             if (call.isOpenAiPath()) {
@@ -200,8 +227,10 @@ fun Application.configurePocketLlmApi(
             return@intercept
         }
 
-        val clientId = ApiKeyAuthenticator.extractToken(authHeader, xApiKey)?.take(12)
-            ?: call.request.origin.remoteAddress
+        val clientId = if (keyIndex != null) "key:$keyIndex" else {
+            val address = call.request.local.remoteAddress.lowercase().removePrefix("::ffff:").substringBefore('%')
+            "ip:$address"
+        }
         val rate = rateLimiter.check(clientId)
         if (!rate.allowed) {
             call.response.header(HttpHeaders.RetryAfter, rate.retryAfterSeconds.toString())
@@ -267,7 +296,7 @@ class LlmApiServer(
             if (engine != null) return
             _state.value = ServerState.Starting
             try {
-                val created = startServerWithDualStackFallback(config)
+                val created = startLoopbackServer(config)
                 engine = created
                 _state.value = ServerState.Running(
                     host = config.host,
@@ -282,70 +311,40 @@ class LlmApiServer(
         }
     }
 
-    /**
-     * Binds Ktor CIO with `reuseAddress = true` and dual-stack wildcard support when
-     * [ServerConfig.host] is `0.0.0.0`.
-     *
-     * On Android/Linux with `net.ipv6.bindv6only=0`, binding `"::"` accepts BOTH IPv4
-     * (`192.168.x.x` LAN, `100.x.x.x` Tailscale, `127.0.0.1` loopback) and IPv6
-     * (`fd7a:115c:a1e0::...` Tailscale IPv6 / MagicDNS `*.ts.net`). If IPv6 is unavailable
-     * on the host kernel, we transparently fall back to IPv4 `0.0.0.0`.
-     */
-    private fun startServerWithDualStackFallback(
+    private fun startLoopbackServer(
         config: ServerConfig,
     ): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> {
-        val bindHost = config.host.trim()
-        val isWildcardIpv4 = bindHost.isEmpty() || bindHost == "0.0.0.0" || bindHost == "*"
-        val preferIpv4Only = System.getProperty("java.net.preferIPv4Stack").equals("true", ignoreCase = true)
-
-        fun launchWithHosts(hosts: List<String>): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> {
-            val created = embeddedServer(
-                factory = CIO,
-                configure = {
-                    reuseAddress = true
-                    // Keep idle keep-alive connections open. A short CIO idle timeout caused
-                    // clients that poll infrequently to see the API as closed even though the
-                    // listening socket was healthy.
-                    connectionIdleTimeoutSeconds = 3_600
-                    for (h in hosts) {
-                        connector {
-                            host = h
-                            port = config.port
-                        }
-                    }
-                },
-            ) {
-                configurePocketLlmApi(
-                    lifecycle = lifecycle,
-                    configProvider = { configRef.get() },
-                    guard = guard,
-                    logStore = logStore,
-                    catalogBridge = catalogBridge,
-                    rateLimiter = rateLimiter,
-                )
-            }
-            try {
-                created.start(wait = false)
-                return created
-            } catch (t: Throwable) {
-                runCatching { created.stop(100L, 500L) }
-                throw t
-            }
+        require(config.host == "127.0.0.1" || config.host == "::1") {
+            "HTTP requires a loopback address. Use an authenticated encrypted tunnel for remote access."
         }
-
-        if (isWildcardIpv4 && !preferIpv4Only) {
-            val v6Only = isKernelBindV6Only()
-            val dualHosts = if (v6Only && config.port > 0) listOf("0.0.0.0", "::") else listOf("::")
-            val dualAttempt = runCatching { launchWithHosts(dualHosts) }
-            if (dualAttempt.isSuccess) return dualAttempt.getOrThrow()
+        val created = embeddedServer(
+            factory = CIO,
+            configure = {
+                reuseAddress = true
+                connectionIdleTimeoutSeconds = 60
+                connector {
+                    host = config.host
+                    port = config.port
+                }
+            },
+        ) {
+            configurePocketLlmApi(
+                lifecycle = lifecycle,
+                configProvider = { configRef.get() },
+                guard = guard,
+                logStore = logStore,
+                catalogBridge = catalogBridge,
+                rateLimiter = rateLimiter,
+            )
         }
-        return launchWithHosts(listOf(if (bindHost.isEmpty() || bindHost == "*") "0.0.0.0" else bindHost))
+        try {
+            created.start(wait = false)
+            return created
+        } catch (t: Throwable) {
+            runCatching { created.stop(100L, 500L) }
+            throw t
+        }
     }
-
-    private fun isKernelBindV6Only(): Boolean = runCatching {
-        val file = File("/proc/sys/net/ipv6/bindv6only")
-        file.isFile && file.readText().trim() == "1"
-    }.getOrDefault(false)
 
     fun stop(gracePeriodMillis: Long = 500L, timeoutMillis: Long = 2000L) {
         val toStop = synchronized(lock) {

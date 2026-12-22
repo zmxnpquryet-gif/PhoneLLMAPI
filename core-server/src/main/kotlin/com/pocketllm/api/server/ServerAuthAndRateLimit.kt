@@ -2,8 +2,6 @@ package com.pocketllm.api.server
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -38,17 +36,16 @@ object ApiKeyAuthenticator {
      * comparison; no key is skipped after an earlier match so the work done
      * does not depend on which key (or how many keys) matched.
      */
-    fun isAuthorized(authHeader: String?, xApiKeyHeader: String?, config: ServerConfig): Boolean {
-        if (!config.requireAuth) return true
-        if (config.apiKeys.isEmpty()) return false
-        val candidate = extractToken(authHeader, xApiKeyHeader) ?: return false
+    fun isAuthorized(authHeader: String?, xApiKeyHeader: String?, config: ServerConfig): Boolean =
+        !config.requireAuth || verifiedKeyIndex(authHeader, xApiKeyHeader, config) != null
+
+    /** A server-assigned identity. Never store part of a credential as a bucket key. */
+    internal fun verifiedKeyIndex(authHeader: String?, xApiKeyHeader: String?, config: ServerConfig): Int? {
+        val candidate = extractToken(authHeader, xApiKeyHeader) ?: return null
         val candidateBytes = candidate.toByteArray(StandardCharsets.UTF_8)
-        var matched = false
-        for (key in config.apiKeys) {
-            val keyBytes = key.toByteArray(StandardCharsets.UTF_8)
-            // Boolean.or is a non-short-circuiting infix call: MessageDigest.isEqual
-            // is evaluated for every configured key before the result is combined.
-            matched = matched or MessageDigest.isEqual(candidateBytes, keyBytes)
+        var matched: Int? = null
+        config.apiKeys.forEachIndexed { index, key ->
+            if (MessageDigest.isEqual(candidateBytes, key.toByteArray(StandardCharsets.UTF_8))) matched = index
         }
         return matched
     }
@@ -84,11 +81,11 @@ class ClientRateLimiter(private val rpmProvider: () -> Int) {
     private class Bucket(
         var tokens: Double,
         var lastRefillMs: Long,
-        @Volatile var lastAccessMs: Long,
+        var lastAccessMs: Long,
     )
 
-    private val buckets = ConcurrentHashMap<String, Bucket>()
-    private val lastPruneAtMs = AtomicLong(0L)
+    private val buckets = HashMap<String, Bucket>()
+    private var lastPruneAtMs = 0L
 
     /**
      * Consumes a token for [clientId] if one is available.
@@ -96,6 +93,7 @@ class ClientRateLimiter(private val rpmProvider: () -> Int) {
      * @param clientId identifier of the client (for example its remote IP).
      * @param nowMs current timestamp in milliseconds; injectable for tests.
      */
+    @Synchronized
     fun check(clientId: String, nowMs: Long = System.currentTimeMillis()): RateLimitResult {
         val rpm = rpmProvider()
         if (rpm <= 0) {
@@ -103,53 +101,49 @@ class ClientRateLimiter(private val rpmProvider: () -> Int) {
         }
 
         val capacity = rpm.toDouble()
-        val bucket = buckets.computeIfAbsent(clientId) { Bucket(capacity, nowMs, nowMs) }
         maybePrune(nowMs)
-
-        val result = synchronized(bucket) {
-            val elapsed = max(0L, nowMs - bucket.lastRefillMs).toDouble()
-            if (elapsed > 0.0) {
-                val refilled = bucket.tokens + elapsed * (rpm.toDouble() / WINDOW_MS)
-                bucket.tokens = min(capacity, refilled)
-                bucket.lastRefillMs = nowMs
-            } else {
-                // Capacity may have changed since the bucket was created.
-                bucket.tokens = min(capacity, bucket.tokens)
-            }
-            bucket.lastAccessMs = nowMs
-
-            if (bucket.tokens >= 1.0) {
-                bucket.tokens -= 1.0
-                RateLimitResult(
-                    allowed = true,
-                    remaining = floor(bucket.tokens.coerceAtLeast(0.0)).toInt(),
-                    retryAfterSeconds = 0,
-                )
-            } else {
-                val missing = 1.0 - bucket.tokens
-                val retryAfterMs = missing * WINDOW_MS / rpm.toDouble()
-                RateLimitResult(
-                    allowed = false,
-                    remaining = 0,
-                    retryAfterSeconds = max(1, ceil(retryAfterMs / 1000.0).toInt()),
-                )
-            }
+        val bucket = buckets.getOrPut(clientId) {
+            if (buckets.size >= MAX_CLIENTS) return RateLimitResult(false, 0, 60)
+            Bucket(capacity, nowMs, nowMs)
         }
-        return result
+
+        val elapsed = max(0L, nowMs - bucket.lastRefillMs).toDouble()
+        if (elapsed > 0.0) {
+            val refilled = bucket.tokens + elapsed * (rpm.toDouble() / WINDOW_MS)
+            bucket.tokens = min(capacity, refilled)
+            bucket.lastRefillMs = nowMs
+        } else {
+            // Capacity may have changed since the bucket was created.
+            bucket.tokens = min(capacity, bucket.tokens)
+        }
+        bucket.lastAccessMs = nowMs
+
+        return if (bucket.tokens >= 1.0) {
+            bucket.tokens -= 1.0
+            RateLimitResult(
+                allowed = true,
+                remaining = floor(bucket.tokens.coerceAtLeast(0.0)).toInt(),
+                retryAfterSeconds = 0,
+            )
+        } else {
+            val missing = 1.0 - bucket.tokens
+            val retryAfterMs = missing * WINDOW_MS / rpm.toDouble()
+            RateLimitResult(
+                allowed = false,
+                remaining = 0,
+                retryAfterSeconds = max(1, ceil(retryAfterMs / 1000.0).toInt()),
+            )
+        }
     }
 
     private fun maybePrune(nowMs: Long) {
-        val previous = lastPruneAtMs.get()
-        val due = nowMs - previous >= PRUNE_INTERVAL_MS || nowMs < previous
-        if (!due || !lastPruneAtMs.compareAndSet(previous, nowMs)) return
-        for ((key, bucket) in buckets) {
-            if (nowMs - bucket.lastAccessMs > STALE_BUCKET_MS) {
-                buckets.remove(key, bucket)
-            }
-        }
+        if (nowMs >= lastPruneAtMs && nowMs - lastPruneAtMs < PRUNE_INTERVAL_MS) return
+        lastPruneAtMs = nowMs
+        buckets.values.removeAll { nowMs - it.lastAccessMs > STALE_BUCKET_MS }
     }
 
     private companion object {
+        const val MAX_CLIENTS = 1024
         /** Length of the refill window: tokens are measured per minute. */
         const val WINDOW_MS = 60_000.0
         /** Buckets untouched for longer than this are eligible for pruning. */
