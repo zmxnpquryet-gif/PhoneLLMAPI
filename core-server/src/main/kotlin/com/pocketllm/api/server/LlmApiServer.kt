@@ -286,13 +286,20 @@ class LlmApiServer(
     val currentConfig: ServerConfig
         get() = configRef.get()
 
+    init {
+        lifecycle.updateQueueLimits(initialConfig.maxQueueSize, initialConfig.queueTimeoutMs)
+    }
+
     fun updateConfig(newConfig: ServerConfig) {
-        configRef.set(newConfig)
+        synchronized(lock) {
+            lifecycle.updateQueueLimits(newConfig.maxQueueSize, newConfig.queueTimeoutMs)
+            configRef.set(newConfig)
+        }
     }
 
     fun start(config: ServerConfig = configRef.get()) {
         synchronized(lock) {
-            configRef.set(config)
+            updateConfig(config)
             if (engine != null) return
             _state.value = ServerState.Starting
             try {

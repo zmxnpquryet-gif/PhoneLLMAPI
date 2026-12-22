@@ -6,8 +6,13 @@ import com.pocketllm.api.protocol.systemone.SystemOneQuestion
 import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -33,6 +38,7 @@ class EngineSuiteTest {
         private val kvReused: Int = 12,
     ) : LlamaBridge {
         val cancelCalls = AtomicInteger(0)
+        var onLoad: () -> Unit = {}
         val unloadCalls = AtomicInteger(0)
         val clearKvCalls = AtomicInteger(0)
         var lastDecodeThreads = -1
@@ -51,6 +57,7 @@ class EngineSuiteTest {
         override fun isNativeLibraryLoaded(): Boolean = true
         override fun initBackend(nativeLibDir: String?): Boolean = true
         override fun loadModel(path: String, config: ModelLoadConfig): Long {
+            onLoad()
             loadAttempts.add(config.gpuLayers)
             if (failGpuLoads && config.gpuLayers != 0) return 0L
             return 42L
@@ -362,6 +369,96 @@ class EngineSuiteTest {
         queued.join()
         assertEquals(0, scheduler.snapshot.value.activeCount)
         assertEquals(0, scheduler.snapshot.value.queuedCount)
+    }
+
+    @Test
+    fun `cancelling a zero retention stream frees its model before the next turn`() = runTest {
+        val owner = SupervisorJob()
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge, scope = CoroutineScope(coroutineContext + owner))
+        try {
+            val model = testGgufDescriptor()
+            manager.registerModels(listOf(model))
+            val started = CompletableDeferred<Unit>()
+            val stream = launch {
+                val request = GenerationRequest(modelId = model.id, prompt = "test")
+                manager.generate(request, keepAliveMs = 0L).collect {
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            started.await()
+            stream.cancelAndJoin()
+            owner.children.forEach { it.join() }
+            assertNull(manager.loadedModel.value)
+            assertEquals(1, bridge.unloadCalls.get())
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `idle expiry frees the native handle exactly once`() = runTest {
+        val owner = SupervisorJob()
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge, scope = CoroutineScope(coroutineContext + owner))
+        try {
+            val model = testGgufDescriptor()
+            manager.registerModels(listOf(model))
+            manager.ensureLoaded(model.id, keepAliveMs = 100L)
+            owner.children.single().join()
+            assertNull(manager.loadedModel.value)
+            assertEquals(1, bridge.unloadCalls.get())
+        } finally {
+            manager.shutdown()
+        }
+        assertEquals(1, bridge.unloadCalls.get())
+    }
+
+    @Test
+    fun `cancelling a native load before its result is delivered releases that handle`() = runTest {
+        val bridge = FakeLlamaBridge()
+        val engine = LlamaCppEngine(bridge)
+        val job = launch {
+            val loading = coroutineContext.job
+            bridge.onLoad = { loading.cancel() }
+            engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertFalse(engine.isLoaded())
+        assertEquals(1, bridge.unloadCalls.get())
+    }
+
+    @Test
+    fun `cancelling a waiting request leaves the running inference alone`() = runTest {
+        val scheduler = InferenceScheduler(maxQueueSize = 1)
+        var aborted = false
+        scheduler.withInferenceSlot {
+            val waiter = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                scheduler.withInferenceSlot(onCancelRunning = { aborted = true }) {
+                    error("slot occupied")
+                }
+            }
+            assertEquals(1, scheduler.snapshot.value.queuedCount)
+            waiter.cancel()
+            waiter.join()
+            assertFalse(aborted)
+            assertEquals(0, scheduler.snapshot.value.queuedCount)
+            assertEquals(1, scheduler.snapshot.value.activeCount)
+        }
+        assertEquals(1L, scheduler.snapshot.value.totalCancelled)
+        assertEquals(0, scheduler.snapshot.value.activeCount)
+    }
+
+    @Test
+    fun `zero waiting capacity still admits the first inference`() = runTest {
+        val scheduler = InferenceScheduler(maxQueueSize = 0)
+        scheduler.withInferenceSlot {
+            assertFailsWith<QueueFullException> { scheduler.withInferenceSlot {} }
+        }
+        assertEquals(1L, scheduler.snapshot.value.totalCompleted)
+        assertEquals(1L, scheduler.snapshot.value.totalRejected)
     }
 
     @Test
