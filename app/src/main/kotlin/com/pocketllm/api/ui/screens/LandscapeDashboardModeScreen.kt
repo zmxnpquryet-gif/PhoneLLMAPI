@@ -57,13 +57,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.pocketllm.api.R
+import com.pocketllm.api.engine.SchedulerSnapshot
 import com.pocketllm.api.server.ApiRequestLog
 import com.pocketllm.api.server.ServerState
-import com.pocketllm.api.ui.PocketLlmUiState
-import com.pocketllm.api.ui.theme.PocketColors
+import com.pocketllm.api.ui.DashboardUiState
+import com.pocketllm.api.ui.LogsUiState
 import com.pocketllm.api.ui.theme.PocketMonoStyle
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -79,21 +78,22 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LandscapeDashboardModeScreen(
-    state: PocketLlmUiState,
+    state: DashboardUiState,
+    logs: LogsUiState,
     baseUrl: String,
     onExitDashboardMode: () -> Unit,
 ) {
     val configuration = LocalConfiguration.current
     val isRunning = state.serverState is ServerState.Running
     val logListState = rememberLazyListState()
-    val latestLogId = state.requestLogs.firstOrNull()?.id
+    val latestLogId = logs.requestLogs.firstOrNull()?.id
     val compact = configuration.screenHeightDp < 480
     val veryCompact = configuration.screenHeightDp < 400
     val wide = configuration.screenWidthDp >= 760 && configuration.screenHeightDp >= 520
 
     LaunchedEffect(latestLogId) {
         if (latestLogId != null) {
-            logListState.animateScrollToItem(0)
+            logListState.scrollToItem(0)
         }
     }
 
@@ -108,7 +108,7 @@ fun LandscapeDashboardModeScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(
             modifier = Modifier
@@ -150,6 +150,7 @@ fun LandscapeDashboardModeScreen(
                     )
                     MetricsPanel(
                         state = state,
+                        scheduler = logs.schedulerSnapshot,
                         compact = false,
                         modifier = Modifier
                             .weight(0.62f)
@@ -157,7 +158,7 @@ fun LandscapeDashboardModeScreen(
                     )
                 }
                 LogsPanel(
-                    state = state,
+                    state = logs,
                     baseUrl = baseUrl,
                     logListState = logListState,
                     compact = false,
@@ -191,6 +192,7 @@ fun LandscapeDashboardModeScreen(
                         )
                         MetricsPanel(
                             state = state,
+                            scheduler = logs.schedulerSnapshot,
                             compact = compact,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -198,7 +200,7 @@ fun LandscapeDashboardModeScreen(
                         )
                     }
                     LogsPanel(
-                        state = state,
+                        state = logs,
                         baseUrl = baseUrl,
                         logListState = logListState,
                         compact = compact,
@@ -214,7 +216,7 @@ fun LandscapeDashboardModeScreen(
 
 @Composable
 private fun DashboardModeHeader(
-    state: PocketLlmUiState,
+    state: DashboardUiState,
     baseUrl: String,
     tailscaleUrl: String?,
     isRunning: Boolean,
@@ -237,7 +239,7 @@ private fun DashboardModeHeader(
                     .clip(CircleShape)
                     .background(
                         when (state.serverState) {
-                            is ServerState.Running -> PocketColors.Emerald
+                            is ServerState.Running -> MaterialTheme.colorScheme.tertiary
                             is ServerState.Error -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.outline
                         },
@@ -252,7 +254,7 @@ private fun DashboardModeHeader(
             Surface(
                 shape = CircleShape,
                 color = if (isRunning) {
-                    PocketColors.Emerald.copy(alpha = 0.16f)
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHighest
                 },
@@ -266,7 +268,7 @@ private fun DashboardModeHeader(
                     },
                     style = PocketMonoStyle,
                     fontWeight = FontWeight.Bold,
-                    color = if (isRunning) PocketColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isRunning) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             }
@@ -305,7 +307,7 @@ private fun DashboardModeHeader(
 
 @Composable
 private fun ModelPanel(
-    state: PocketLlmUiState,
+    state: DashboardUiState,
     selectedDescriptor: com.pocketllm.api.engine.ModelDescriptor?,
     loaded: com.pocketllm.api.engine.LoadedModelInfo?,
     compact: Boolean,
@@ -454,7 +456,7 @@ private fun ModelPanel(
                         Text(
                             text = "TS $tailscaleUrl",
                             style = PocketMonoStyle.copy(fontSize = 11.sp),
-                            color = PocketColors.Emerald,
+                            color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -474,7 +476,8 @@ private fun ModelPanel(
 
 @Composable
 private fun MetricsPanel(
-    state: PocketLlmUiState,
+    state: DashboardUiState,
+    scheduler: SchedulerSnapshot,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -486,7 +489,7 @@ private fun MetricsPanel(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
         Column(
             modifier = Modifier
@@ -585,9 +588,9 @@ private fun MetricsPanel(
                     value = "D:${health.recommendedDecodeThreads} / P:${health.recommendedPrefillThreads}",
                     detail = stringResource(
                         R.string.logs_subtitle,
-                        state.schedulerSnapshot.activeCount,
-                        state.schedulerSnapshot.queuedCount,
-                        state.schedulerSnapshot.totalRejected,
+                        scheduler.activeCount,
+                        scheduler.queuedCount,
+                        scheduler.totalRejected,
                     ),
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -603,7 +606,7 @@ private fun MetricsPanel(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LogsPanel(
-    state: PocketLlmUiState,
+    state: LogsUiState,
     baseUrl: String,
     logListState: androidx.compose.foundation.lazy.LazyListState,
     compact: Boolean,
@@ -612,7 +615,7 @@ private fun LogsPanel(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
         Column(
             modifier = Modifier
@@ -838,12 +841,8 @@ private fun CompactMetricBox(
 
 @Composable
 private fun LandscapeLogRow(entry: ApiRequestLog) {
-    val statusColor = when {
-        entry.statusCode in 200..299 -> PocketColors.Emerald
-        entry.statusCode in 400..499 -> Color(0xFFF59E0B)
-        else -> MaterialTheme.colorScheme.error
-    }
-    val timeText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(entry.timestampMs))
+    val statusColor = logStatusColor(entry.statusCode)
+    val timeText = logTimestamp(entry.timestampMs)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),

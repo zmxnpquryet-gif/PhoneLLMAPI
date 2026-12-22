@@ -5,7 +5,7 @@
     <string name="app_subtitle">llama.cpp · Ollama API Server</string>
     <string name="notification_channel_name">PhoneLLMAPI Server</string>
     <string name="notification_channel_desc">Local LLM API server status and WakeLock monitoring</string>
-    <string name="notification_action_stop">Stop Server</string>
+    <string name="notification_action_stop">Stop server</string>
     <string name="notification_action_reclaim">Free RAM</string>
     <string name="notification_status_running">Running</string>
     <string name="notification_status_starting">Starting…</string>
@@ -32,9 +32,9 @@
     <string name="notification_reclaim_freed_mb"> · %1$d MB freed</string>
 
     <!-- Bottom Navigation Tabs -->
-    <string name="tab_dashboard">Dashboard</string>
+    <string name="tab_dashboard">Home</string>
     <string name="tab_models">Models</string>
-    <string name="tab_playground">Playground</string>
+    <string name="tab_playground">Chat</string>
     <string name="tab_logs">Logs</string>
     <string name="tab_settings">Settings</string>
 
@@ -75,17 +75,17 @@
     <string name="dashboard_badge_starting">Starting</string>
     <string name="dashboard_badge_error">Error</string>
     <string name="dashboard_badge_stopped">Standby</string>
-    <string name="dashboard_hero_running">Local LLM API Running</string>
+    <string name="dashboard_hero_running">Server live</string>
     <string name="dashboard_hero_starting">Binding Server…</string>
     <string name="dashboard_hero_error">Server Start Error</string>
-    <string name="dashboard_hero_stopped">API Server Standby</string>
+    <string name="dashboard_hero_stopped">Server idle</string>
     <string name="dashboard_pill_wifi_low_latency">Wi-Fi Low Latency</string>
     <string name="dashboard_pill_bearer_auth">Bearer Auth</string>
-    <string name="dashboard_btn_start_server">Start API Server</string>
-    <string name="dashboard_btn_stop_server">Stop Server</string>
-    <string name="dashboard_doze_title">Battery Optimization Exemption</string>
+    <string name="dashboard_btn_start_server">Start server</string>
+    <string name="dashboard_btn_stop_server">Stop server</string>
+    <string name="dashboard_doze_title">Battery optimization</string>
     <string name="dashboard_doze_desc">Exempt this app from battery optimization to keep WakeLock and API responses reliable with the screen off.</string>
-    <string name="dashboard_active_model_title">Active Inference Model</string>
+    <string name="dashboard_active_model_title">Active model</string>
     <string name="dashboard_active_model_loaded">Loaded · KV %1$s · %2$s · Cache %3$d tok</string>
     <string name="dashboard_active_model_autoload">Auto-load on request (%1$s)</string>
     <string name="dashboard_active_model_none">No GGUF models installed · Download in Models tab</string>
@@ -157,24 +157,24 @@
     <string name="catalog_desc_qwen3_embedding_06b">High-accuracy 100+ language embedding model (Q8_0, 32K context) for multilingual RAG pipelines.</string>
 
     <!-- Playground Screen -->
-    <string name="playground_title">On-Device API Playground</string>
+    <string name="playground_title">Playground</string>
     <string name="playground_mode_http">HTTP /api/chat stream</string>
     <string name="playground_mode_direct">Direct engine call</string>
-    <string name="playground_diagnostic_label">API Test Mode (No GGUF installed)</string>
+    <string name="playground_diagnostic_label">API diagnostic</string>
     <string name="playground_chip_thinking">Thinking</string>
     <string name="playground_chip_json">JSON Mode</string>
-    <string name="playground_chip_system">System Prompt</string>
+    <string name="playground_chip_system">System</string>
     <string name="playground_system_label">System Prompt</string>
     <string name="playground_empty_title">Test Your Local LLM API</string>
     <string name="playground_empty_desc">When the server is running, prompts stream directly through localhost /api/chat NDJSON.</string>
     <string name="playground_sample_1">Introduce yourself briefly in one paragraph.</string>
     <string name="playground_sample_2">Return a JSON list of 3 quick day-trip ideas.</string>
     <string name="playground_sample_3">Summarize 3 benefits of running a local llama.cpp server.</string>
-    <string name="playground_input_hint">Send a prompt to your local LLM API…</string>
+    <string name="playground_input_hint">Send a prompt…</string>
     <string name="playground_thinking_header">Reasoning (Thinking)</string>
 
     <!-- Logs Screen -->
-    <string name="logs_title">Live API Request Monitor</string>
+    <string name="logs_title">API requests</string>
     <string name="logs_subtitle">Active %1$d · Queued %2$d · Rejected %3$d</string>
     <string name="logs_stat_total">Requests</string>
     <string name="logs_stat_tokens">Tokens</string>
@@ -186,7 +186,7 @@
     <string name="logs_filter_streaming">Streaming</string>
     <string name="logs_filter_errors">Errors</string>
     <string name="logs_empty_title">No API requests recorded</string>
-    <string name="logs_empty_desc">Send requests from an Ollama/OpenAI client or the Playground tab to inspect latency, tokens, tok/s, and KV reuse in real time.</string>
+    <string name="logs_empty_desc">Send a request from the Chat tab or an Ollama or OpenAI client to see timing, tokens and KV reuse.</string>
     <string name="logs_pill_kv_reused">KV reused %1$d</string>
 
     <!-- Settings Screen -->
@@ -234,7 +234,7 @@
     <string name="settings_wakelock_wifi_subtitle">Reduces streaming jitter and prevents idle LAN socket drops</string>
     <string name="settings_keep_screen_title">Keep Screen On in App</string>
     <string name="settings_keep_screen_subtitle">Prevents display sleep while monitoring this app</string>
-    <string name="settings_doze_row_title">Battery Optimization Exemption</string>
+    <string name="settings_doze_row_title">Battery optimization</string>
     <string name="settings_doze_row_applied">Enabled · Uninterrupted background operation</string>
     <string name="settings_doze_row_not_applied">Not enabled · Recommended for long-running sessions</string>
     <string name="settings_adaptive_threads_title">Thermal-Adaptive Thread Scaling</string>

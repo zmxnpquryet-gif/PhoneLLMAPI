@@ -34,7 +34,7 @@
     <!-- Bottom Navigation Tabs -->
     <string name="tab_dashboard">대시보드</string>
     <string name="tab_models">모델</string>
-    <string name="tab_playground">플레이그라운드</string>
+    <string name="tab_playground">테스트</string>
     <string name="tab_logs">로그</string>
     <string name="tab_settings">설정</string>
 
@@ -157,24 +157,24 @@
     <string name="catalog_desc_qwen3_embedding_06b">100개 이상 언어를 지원하는 고정확도 임베딩 모델(Q8_0, 32K 컨텍스트). 다국어 RAG 파이프라인용.</string>
 
     <!-- Playground Screen -->
-    <string name="playground_title">온디바이스 API 플레이그라운드</string>
+    <string name="playground_title">플레이그라운드</string>
     <string name="playground_mode_http">HTTP /api/chat 스트림</string>
     <string name="playground_mode_direct">엔진 직접 호출</string>
-    <string name="playground_diagnostic_label">API 테스트 모드 (설치된 GGUF 없음)</string>
+    <string name="playground_diagnostic_label">내장 API 진단 모델</string>
     <string name="playground_chip_thinking">Thinking</string>
     <string name="playground_chip_json">JSON 모드</string>
-    <string name="playground_chip_system">시스템 프롬프트</string>
+    <string name="playground_chip_system">시스템</string>
     <string name="playground_system_label">시스템 프롬프트</string>
     <string name="playground_empty_title">로컬 LLM API 테스트</string>
     <string name="playground_empty_desc">서버가 실행 중이면 프롬프트가 localhost /api/chat NDJSON을 통해 바로 스트리밍됩니다.</string>
     <string name="playground_sample_1">자기소개를 한 단락으로 간결하게 해 주세요.</string>
     <string name="playground_sample_2">당일치기 여행 아이디어 3개를 JSON 목록으로 반환해 주세요.</string>
     <string name="playground_sample_3">로컬 llama.cpp 서버를 운영할 때의 장점 3가지를 요약해 주세요.</string>
-    <string name="playground_input_hint">로컬 LLM API에 프롬프트를 보내세요…</string>
+    <string name="playground_input_hint">프롬프트를 입력하세요…</string>
     <string name="playground_thinking_header">추론 (Thinking)</string>
 
     <!-- Logs Screen -->
-    <string name="logs_title">실시간 API 요청 모니터</string>
+    <string name="logs_title">API 요청 로그</string>
     <string name="logs_subtitle">활성 %1$d · 대기 %2$d · 거부 %3$d</string>
     <string name="logs_stat_total">요청</string>
     <string name="logs_stat_tokens">토큰</string>
@@ -186,7 +186,7 @@
     <string name="logs_filter_streaming">스트리밍</string>
     <string name="logs_filter_errors">오류</string>
     <string name="logs_empty_title">기록된 API 요청 없음</string>
-    <string name="logs_empty_desc">Ollama/OpenAI 클라이언트나 플레이그라운드 탭에서 요청을 보내면 지연 시간, 토큰, tok/s, KV 재사용을 실시간으로 확인할 수 있습니다.</string>
+    <string name="logs_empty_desc">테스트 탭이나 Ollama, OpenAI 클라이언트에서 요청을 보내면 응답 시간, 토큰 수, 생성 속도와 KV 재사용량이 표시됩니다.</string>
     <string name="logs_pill_kv_reused">KV 재사용 %1$d</string>
 
     <!-- Settings Screen -->

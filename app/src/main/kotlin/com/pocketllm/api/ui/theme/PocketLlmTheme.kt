@@ -14,13 +14,21 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.defaultTextStyles
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColors
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
 
 /**
  * PocketLLM — Material 3 Expressive (M3E) design system, 2026 edition.
@@ -51,20 +59,44 @@ fun PocketLlmTheme(
     val colorScheme: ColorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            remember(context, LocalConfiguration.current, darkTheme) {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
         }
 
         darkTheme -> PocketDarkColorScheme
         else -> PocketLightColorScheme
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = PocketShapes,
-        typography = PocketTypography,
-        content = content,
-    )
+    // The Miuix switches, dropdown arrows and tab strips follow the Material palette,
+    // including wallpaper colors. Material remains the source of motion and typography.
+    val miuix = remember(colorScheme, darkTheme) {
+        val base = if (darkTheme) miuixDarkColors() else miuixLightColors()
+        base.copy(
+            primary = colorScheme.primary,
+            onPrimary = colorScheme.onPrimary,
+            secondary = colorScheme.outlineVariant,
+            onSecondary = colorScheme.surfaceContainerLowest,
+            disabledPrimary = colorScheme.primary.copy(alpha = 0.38f),
+            onSurface = colorScheme.onSurface,
+            onSurfaceVariantSummary = colorScheme.onSurfaceVariant,
+            onSurfaceVariantActions = colorScheme.onSurfaceVariant,
+            onBackground = colorScheme.onSurface,
+            surface = colorScheme.surfaceContainerHigh,
+            surfaceContainer = colorScheme.surfaceContainerLowest,
+        )
+    }
+    MiuixTheme(colors = miuix, textStyles = remember { defaultTextStyles(body2 = PocketTypography.labelMedium) }) {
+        MaterialExpressiveTheme(
+            colorScheme = colorScheme,
+            motionScheme = remember { MotionScheme.expressive() },
+            shapes = PocketShapes,
+            typography = PocketTypography,
+        ) {
+            // Use the Material corner treatment without compiling a shader on the first tab change.
+            CompositionLocalProvider(LocalSquircleEnabled provides false, content = content)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -81,7 +113,7 @@ object PocketColors {
     val ElectricCyan: Color = Color(0xFF5CE1FF)
 
     /** Electric cobalt — the anchor accent of the light theme. */
-    val Cobalt: Color = Color(0xFF0B63E5)
+    val Cobalt: Color = Color(0xFF155BE5)
 
     /** Ultraviolet / indigo — secondary emphasis and model-family badges. */
     val Ultraviolet: Color = Color(0xFF8E7CFF)
@@ -169,9 +201,9 @@ val PocketDarkColorScheme: ColorScheme = darkColorScheme(
  * Light scheme: crisp luminous porcelain with cobalt, teal and violet accents.
  */
 val PocketLightColorScheme: ColorScheme = lightColorScheme(
-    primary = Color(0xFF0B63E5),
+    primary = Color(0xFF155BE5),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD6E4FF),
+    primaryContainer = Color(0xFFD9E5FF),
     onPrimaryContainer = Color(0xFF00275F),
     inversePrimary = Color(0xFF91C2FF),
 
@@ -191,7 +223,7 @@ val PocketLightColorScheme: ColorScheme = lightColorScheme(
     onSurface = Color(0xFF0F1A28),
     surfaceVariant = Color(0xFFE3EAF5),
     onSurfaceVariant = Color(0xFF465568),
-    surfaceTint = Color(0xFF0B63E5),
+    surfaceTint = Color(0xFF155BE5),
 
     inverseSurface = Color(0xFF122030),
     inverseOnSurface = Color(0xFFECF2FB),
@@ -209,7 +241,7 @@ val PocketLightColorScheme: ColorScheme = lightColorScheme(
     surfaceDim = Color(0xFFD6DDE8),
     surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = Color(0xFFF1F5FC),
-    surfaceContainer = Color(0xFFEBF0F8),
+    surfaceContainer = Color(0xFFEFF2F8),
     surfaceContainerHigh = Color(0xFFE5EBF4),
     surfaceContainerHighest = Color(0xFFDFE6F0),
 )
@@ -267,9 +299,9 @@ private val PocketDisplaySmall: TextStyle = BaseTypography.displaySmall.copy(
 private val PocketHeadlineLarge: TextStyle = BaseTypography.headlineLarge.copy(
     fontFamily = PocketSans,
     fontWeight = FontWeight.Bold,
-    fontSize = 35.sp,
-    lineHeight = 41.sp,
-    letterSpacing = (-0.7).sp,
+    fontSize = 32.sp,
+    lineHeight = 39.sp,
+    letterSpacing = (-0.8).sp,
 )
 
 private val PocketHeadlineMedium: TextStyle = BaseTypography.headlineMedium.copy(
@@ -312,12 +344,12 @@ private val PocketTitleSmall: TextStyle = BaseTypography.titleSmall.copy(
     letterSpacing = 0.1.sp,
 )
 
-/** Korean-friendly body line boxes: 1.6–1.7× the font size keeps Hangul syllable blocks airy. */
+/** Korean-friendly body line boxes: 1.5–1.6× the font size keeps Hangul syllable blocks airy. */
 private val PocketBodyLarge: TextStyle = BaseTypography.bodyLarge.copy(
     fontFamily = PocketSans,
     fontWeight = FontWeight.Normal,
     fontSize = 16.sp,
-    lineHeight = 27.sp,
+    lineHeight = 25.sp,
     letterSpacing = 0.1.sp,
 )
 
@@ -325,7 +357,7 @@ private val PocketBodyMedium: TextStyle = BaseTypography.bodyMedium.copy(
     fontFamily = PocketSans,
     fontWeight = FontWeight.Normal,
     fontSize = 14.sp,
-    lineHeight = 24.sp,
+    lineHeight = 21.sp,
     letterSpacing = 0.15.sp,
 )
 
@@ -333,7 +365,7 @@ private val PocketBodySmall: TextStyle = BaseTypography.bodySmall.copy(
     fontFamily = PocketSans,
     fontWeight = FontWeight.Normal,
     fontSize = 12.sp,
-    lineHeight = 20.sp,
+    lineHeight = 18.sp,
     letterSpacing = 0.2.sp,
 )
 

@@ -32,9 +32,9 @@
     <string name="notification_reclaim_freed_mb"> · %1$d MB 解放</string>
 
     <!-- Bottom Navigation Tabs -->
-    <string name="tab_dashboard">ダッシュボード</string>
+    <string name="tab_dashboard">ホーム</string>
     <string name="tab_models">モデル</string>
-    <string name="tab_playground">プレイグラウンド</string>
+    <string name="tab_playground">テスト</string>
     <string name="tab_logs">ログ</string>
     <string name="tab_settings">設定</string>
 
@@ -157,24 +157,24 @@
     <string name="catalog_desc_qwen3_embedding_06b">100 以上の言語に対応する高精度な埋め込みモデル (Q8_0、32K コンテキスト)。多言語 RAG パイプライン向けです。</string>
 
     <!-- Playground Screen -->
-    <string name="playground_title">オンデバイス API プレイグラウンド</string>
+    <string name="playground_title">プレイグラウンド</string>
     <string name="playground_mode_http">HTTP /api/chat ストリーム</string>
     <string name="playground_mode_direct">エンジン直接呼び出し</string>
-    <string name="playground_diagnostic_label">API テストモード (GGUF 未インストール)</string>
+    <string name="playground_diagnostic_label">内蔵の API 診断モデル</string>
     <string name="playground_chip_thinking">Thinking</string>
     <string name="playground_chip_json">JSON モード</string>
-    <string name="playground_chip_system">システムプロンプト</string>
+    <string name="playground_chip_system">システム</string>
     <string name="playground_system_label">システムプロンプト</string>
     <string name="playground_empty_title">ローカル LLM API を試す</string>
     <string name="playground_empty_desc">サーバー稼働中は、localhost の /api/chat NDJSON を通じてプロンプトが直接ストリーミングされます。</string>
     <string name="playground_sample_1">自己紹介を 1 段落で簡潔にしてください。</string>
     <string name="playground_sample_2">日帰り旅行のアイデアを 3 つ、JSON のリストで返してください。</string>
     <string name="playground_sample_3">ローカルで llama.cpp サーバーを動かす利点を 3 つ挙げて要約してください。</string>
-    <string name="playground_input_hint">ローカル LLM API にプロンプトを送信…</string>
+    <string name="playground_input_hint">プロンプトを入力…</string>
     <string name="playground_thinking_header">推論 (Thinking)</string>
 
     <!-- Logs Screen -->
-    <string name="logs_title">API リクエストのライブ監視</string>
+    <string name="logs_title">API リクエスト</string>
     <string name="logs_subtitle">処理中 %1$d · 待機 %2$d · 拒否 %3$d</string>
     <string name="logs_stat_total">リクエスト</string>
     <string name="logs_stat_tokens">トークン</string>
@@ -186,7 +186,7 @@
     <string name="logs_filter_streaming">ストリーミング</string>
     <string name="logs_filter_errors">エラー</string>
     <string name="logs_empty_title">API リクエストの記録はありません</string>
-    <string name="logs_empty_desc">Ollama / OpenAI クライアントまたは「プレイグラウンド」タブからリクエストを送ると、レイテンシ、トークン数、tok/s、KV 再利用をリアルタイムで確認できます。</string>
+    <string name="logs_empty_desc">テストタブまたは Ollama や OpenAI のクライアントからリクエストを送信すると、応答時間、トークン数、生成速度、KV 再利用量を確認できます。</string>
     <string name="logs_pill_kv_reused">KV 再利用 %1$d</string>
 
     <!-- Settings Screen -->

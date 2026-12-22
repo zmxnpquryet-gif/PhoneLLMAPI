@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,14 +36,8 @@ import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.system.CpuTopology
 import com.pocketllm.api.system.DeviceHealthSnapshot
 import com.pocketllm.api.system.GuardPolicy
-import com.pocketllm.api.system.NetworkAddressEntry
-import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.system.NetworkEndpointInfo
 import com.pocketllm.api.system.WakeLockStatus
-import java.io.IOException
-import java.util.UUID
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +59,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /**
  * One message bubble in the in-app playground.
@@ -128,7 +126,7 @@ data class PocketLlmUiState(
  * The ViewModel never owns domain logic. It:
  *  - mirrors every `StateFlow` from the [AppContainer] into one [PocketLlmUiState] using one
  *    collector per flow (no >5-ary `combine`, minimal allocations per emission),
- *  - polls device health, network endpoint and Shizuku availability every four seconds,
+ *  - polls system status every four seconds while the UI is visible,
  *  - forwards user intents to the settings repository, model lifecycle/repository, the embedded
  *    server and the foreground service,
  *  - implements the playground, streaming live from the real local Ollama HTTP API when the
@@ -158,22 +156,23 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         .retryOnConnectionFailure(true)
         .build()
 
-    /** The coroutine currently producing a playground answer, if any. */
-    private var playgroundJob: Job? = null
+    /** Keep cancellation local to one turn, even if an older HTTP job is still unwinding. */
+    private class PlaygroundGeneration(val stream: PlaygroundStream) {
+        var job: Job? = null
 
-    /** The in-flight loopback HTTP call, cancelled when the user presses stop. */
-    @Volatile
-    private var activeHttpCall: Call? = null
+        @Volatile
+        var call: Call? = null
 
-    /**
-     * Monotonic token identifying the current playground generation. Stop/clear bump it so a
-     * finishing (or cancelled) older job can never reset the generating flag of a newer one.
-     */
-    private val generationCounter = AtomicLong(0L)
+        fun cancel() {
+            job?.cancel()
+            call?.cancel()
+        }
+    }
+
+    private var activeGeneration: PlaygroundGeneration? = null
 
     init {
         collectStateFlows()
-        startTicker()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -183,7 +182,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Builds the first snapshot straight from the container's current flow values. */
     private fun buildInitialState(): PocketLlmUiState {
         val nativeLoaded = runCatching { container.llamaBridge.isNativeLibraryLoaded() }.getOrDefault(false)
-        val backendInfo = runCatching { container.llamaBridge.getBackendInfo() }.getOrDefault("")
         val wakeStatus = runCatching { container.wakeLockManager.refreshStatus() }
             .getOrElse { container.wakeLockManager.status.value }
         val initialSettings = container.settingsRepository.settings.value
@@ -201,7 +199,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             serverMetrics = container.logStore.metrics.value,
             requestLogs = container.logStore.logs.value,
             cpuTopology = container.cpuTopology,
-            nativeBackendInfo = backendInfo,
             isNativeEngineAvailable = nativeLoaded,
             mdnsActive = container.mdnsAdvertiser.isAdvertising.value,
             playgroundThinkEnabled = initialSettings.defaultThinkingEnabled,
@@ -219,7 +216,24 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         collectFlow(container.lifecycle.installedModels) { state, value -> state.copy(installedModels = value) }
         collectFlow(container.lifecycle.loadedModel) { state, value -> state.copy(loadedModel = value) }
         collectFlow(container.lifecycle.isLoading) { state, value -> state.copy(isModelLoading = value) }
-        collectFlow(container.modelRepository.downloads) { state, value -> state.copy(downloads = value) }
+        // A model load can register a new GPU backend. Read the JNI description once at
+        // startup and after loads, off the main thread, instead of rebuilding it every tick.
+        viewModelScope.launch(Dispatchers.IO) {
+            container.lifecycle.isLoading.collect { loading ->
+                if (!loading) {
+                    val info = container.llamaBridge.getBackendInfo()
+                    _uiState.update { it.copy(nativeBackendInfo = info) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            // StateFlow conflates intermediate chunks during the delay. API pull clients
+            // still receive the original progress stream, including its terminal events.
+            container.modelRepository.downloads.collect { downloads ->
+                _uiState.update { it.copy(downloads = downloads) }
+                if (downloads.values.any { it.status == "downloading" }) delay(100)
+            }
+        }
         collectFlow(container.wakeLockManager.status) { state, value -> state.copy(wakeLockStatus = value) }
         collectFlow(container.healthMonitor.snapshot) { state, value -> state.copy(deviceHealth = value) }
         collectFlow(container.shizukuManager.state) { state, value -> state.copy(shizukuState = value) }
@@ -244,36 +258,18 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     // Periodic device poll
     // ---------------------------------------------------------------------------------------
 
-    private fun startTicker() {
-        viewModelScope.launch {
-            while (isActive) {
-                refreshSystemStatus()
-                delay(TICK_INTERVAL_MS)
-            }
-        }
-    }
-
-    /**
-     * Refreshes battery/thermal/RAM health, the current LAN endpoint and Shizuku availability.
-     * Also re-reads the native backend state. Safe to call from the UI at any time.
-     */
-    fun refreshSystemStatus() {
-        viewModelScope.launch(Dispatchers.IO) {
+    /** Tied to the activity lifecycle. The foreground service owns its own health checks. */
+    suspend fun pollSystemStatus() = withContext(Dispatchers.IO) {
+        while (isActive) {
             runCatching { container.healthMonitor.refresh() }
             runCatching { container.wakeLockManager.refreshStatus() }
             runCatching {
                 val endpoint = container.networkResolver.resolve()
-                _uiState.update { it.copy(networkInfo = endpoint) }
+                _uiState.update { if (it.networkInfo == endpoint) it else it.copy(networkInfo = endpoint) }
             }
             runCatching { container.shizukuManager.refreshAvailability() }
-            val nativeLoaded = runCatching { container.llamaBridge.isNativeLibraryLoaded() }.getOrDefault(false)
-            val backendInfo = runCatching { container.llamaBridge.getBackendInfo() }.getOrDefault("")
-            _uiState.update {
-                it.copy(
-                    isNativeEngineAvailable = nativeLoaded,
-                    nativeBackendInfo = backendInfo,
-                )
-            }
+            // Wait for one pass to finish before scheduling another on slow devices.
+            delay(TICK_INTERVAL_MS)
         }
     }
 
@@ -287,28 +283,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             is ServerState.Running, is ServerState.Starting -> LlmServerForegroundService.stopServer(app)
             else -> LlmServerForegroundService.startServer(app)
         }
-    }
-
-    /**
-     * Returns the URL other devices should use for the API, derived from the bind host, the
-     * configured port and the current LAN endpoint. Hides wildcard hosts behind the device IP.
-     */
-    fun activeBaseUrl(): String {
-        val state = _uiState.value
-        return NetworkAddressResolver.resolveBaseUrl(
-            host = state.settings.host,
-            port = state.settings.port,
-            info = state.networkInfo,
-        )
-    }
-
-    /** Copy-ready URLs for detected Tailscale (`100.64.0.0/10`) and private VPN overlays. */
-    fun overlayEndpoints(): List<Pair<NetworkAddressEntry, String>> {
-        val state = _uiState.value
-        return NetworkAddressResolver.resolveOverlayUrls(
-            port = state.settings.port,
-            info = state.networkInfo,
-        )
     }
 
     /** Enters or leaves forced-landscape Dashboard Mode (Model + System Metrics + Logs). */
@@ -441,11 +415,21 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Resolves the user-visible display name of a SAF document, or `null` when unavailable. */
+    private fun displayNameFor(uri: Uri): String? = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index < 0) null else cursor.getString(index)
+        }
+    }.getOrNull()
+
     /** Imports a user-picked `.gguf` document via SAF. The repository validates the GGUF header. */
-    fun importLocalGguf(uri: Uri, displayName: String?) {
+    fun importLocalGguf(uri: Uri) {
         viewModelScope.launch {
             setBanner(str(R.string.banner_importing_gguf))
             val result: Result<ModelDescriptor> = try {
+                val displayName = withContext(Dispatchers.IO) { displayNameFor(uri) }
                 container.modelRepository.importFromUri(uri, displayName)
             } catch (c: CancellationException) {
                 throw c
@@ -527,12 +511,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Persists the selected app language [tag] (`""` follows the system language) and refreshes
-     * the system-derived status so localized labels are re-evaluated in the new language.
+     * Persists the selected app language [tag] (`""` follows the system language).
      */
     fun setAppLanguage(tag: String) {
         container.settingsRepository.update { it.copy(appLanguageTag = tag) }
-        refreshSystemStatus()
     }
 
     /**
@@ -696,107 +678,82 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val text = prompt.trim()
         if (text.isEmpty() || _uiState.value.playgroundGenerating) return
 
-        val generation = generationCounter.incrementAndGet()
-        val userMessageId = UUID.randomUUID().toString()
-        val assistantId = UUID.randomUUID().toString()
+        val user = PlaygroundMessage(
+            id = UUID.randomUUID().toString(),
+            role = "user",
+            content = text,
+        )
+        val assistant = PlaygroundMessage(
+            id = UUID.randomUUID().toString(),
+            role = "assistant",
+            content = "",
+            isStreaming = true,
+        )
         _uiState.update { state ->
             state.copy(
-                playgroundMessages = state.playgroundMessages + PlaygroundMessage(
-                    id = userMessageId,
-                    role = "user",
-                    content = text,
-                ) + PlaygroundMessage(
-                    id = assistantId,
-                    role = "assistant",
-                    content = "",
-                    isStreaming = true,
-                ),
+                playgroundMessages = state.playgroundMessages + listOf(user, assistant),
                 playgroundGenerating = true,
             )
         }
 
-        // A previous job should already be finished, but make sure it cannot write into this
-        // generation's state if it was still unwinding.
-        activeHttpCall?.cancel()
-        playgroundJob?.cancel()
-
-        playgroundJob = viewModelScope.launch(Dispatchers.IO) {
+        val stream = PlaygroundStream(assistant, viewModelScope, SystemClock::elapsedRealtime) { reply ->
+            _uiState.update { it.withAssistantReply(reply) }
+        }
+        val generation = PlaygroundGeneration(stream)
+        activeGeneration = generation
+        generation.job = viewModelScope.launch {
             var failure: String? = null
             try {
-                val running = _uiState.value.serverState as? ServerState.Running
-                if (running != null) {
-                    streamThroughLocalOllama(running.port, assistantId)
-                } else {
-                    streamThroughLifecycle(assistantId)
+                withContext(Dispatchers.IO) {
+                    val running = _uiState.value.serverState as? ServerState.Running
+                    if (running != null) {
+                        streamThroughLocalOllama(running.port, generation)
+                    } else {
+                        streamThroughLifecycle(stream)
+                    }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                if (!currentCoroutineContext().isActive) {
-                    throw CancellationException("Playground generation cancelled")
-                }
+                currentCoroutineContext().ensureActive()
                 failure = describeError(t)
-                val detail = failure
-                updateAssistantMessage(assistantId) { message ->
-                    if (message.content.isEmpty()) {
-                        message.copy(content = str(R.string.playground_error_prefix, detail))
-                    } else {
-                        message.copy(
-                            content = message.content + str(R.string.playground_error_suffix, detail),
-                        )
-                    }
-                }
             } finally {
-                // The stream helpers clear `activeHttpCall` themselves; the generation token
-                // guard keeps an older cancelled job from touching a newer generation's flags.
-                updateAssistantMessage(assistantId) { it.copy(isStreaming = false) }
-                if (generationCounter.get() == generation) {
-                    _uiState.update { it.copy(playgroundGenerating = false) }
-                    failure?.let { detail ->
-                        _uiState.update {
-                            it.copy(
-                                statusBannerMessage = str(R.string.banner_playground_error, detail),
-                            )
-                        }
+                if (activeGeneration === generation) activeGeneration = null
+                stream.finish()?.let { reply ->
+                    val detail = failure
+                    val finalReply = when {
+                        detail == null -> reply
+                        reply.content.isEmpty() -> reply.copy(content = str(R.string.playground_error_prefix, detail))
+                        else -> reply.copy(content = reply.content + str(R.string.playground_error_suffix, detail))
                     }
+                    val banner = detail?.let { str(R.string.banner_playground_error, it) }
+                    _uiState.update { it.withAssistantReply(finalReply, banner) }
                 }
             }
         }
     }
 
-    /** Stops the active generation, cancelling both the HTTP call and the in-process stream. */
+    /** Flush buffered text before cancellation, including a stop immediately after sending. */
     fun stopPlaygroundGeneration() {
-        generationCounter.incrementAndGet()
-        val call = activeHttpCall
-        activeHttpCall = null
-        call?.cancel()
-        playgroundJob?.cancel()
-        playgroundJob = null
-        _uiState.update { state ->
-            state.copy(
-                playgroundGenerating = false,
-                playgroundMessages = state.playgroundMessages.map { message ->
-                    if (message.isStreaming) {
-                        message.copy(
-                            isStreaming = false,
-                            content = message.content.ifEmpty { str(R.string.playground_stopped) },
-                        )
-                    } else {
-                        message
-                    }
-                },
-            )
+        val generation = activeGeneration ?: return
+        activeGeneration = null
+        generation.stream.finish()?.let { reply ->
+            val stopped = if (reply.content.isEmpty()) {
+                reply.copy(content = str(R.string.playground_stopped))
+            } else {
+                reply
+            }
+            _uiState.update { it.withAssistantReply(stopped) }
         }
+        generation.cancel()
     }
 
     /** Cancels any active generation and empties the conversation. */
     fun clearPlayground() {
-        generationCounter.incrementAndGet()
-        val call = activeHttpCall
-        activeHttpCall = null
-        call?.cancel()
-        playgroundJob?.cancel()
-        playgroundJob = null
+        val generation = activeGeneration
+        activeGeneration = null
+        generation?.stream?.finish()
+        generation?.cancel()
         _uiState.update { it.copy(playgroundMessages = emptyList(), playgroundGenerating = false) }
     }
 
@@ -824,7 +781,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * Direct in-process generation path used when the HTTP server is stopped. Streams tokens
      * from the model lifecycle and reports its generation metrics on completion.
      */
-    private suspend fun streamThroughLifecycle(assistantId: String) {
+    private suspend fun streamThroughLifecycle(stream: PlaygroundStream) {
         val state = _uiState.value
         val request = GenerationRequest(
             modelId = state.loadedModel?.descriptor?.id ?: state.settings.selectedModelId,
@@ -840,15 +797,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         container.lifecycle.generate(request).collect { event ->
             when (event) {
                 is GenerationEvent.Token -> {
-                    val chunk = event.chunk
-                    if (chunk.text.isNotEmpty() || chunk.thinking.isNotEmpty()) {
-                        updateAssistantMessage(assistantId) { message ->
-                            message.copy(
-                                content = message.content + chunk.text,
-                                thinking = message.thinking + chunk.thinking,
-                            )
-                        }
-                    }
+                    stream.append(event.chunk.text, event.chunk.thinking)
                 }
 
                 is GenerationEvent.Done -> {
@@ -860,9 +809,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                         elapsedMs
                     }
                     val tokensPerSecond = metrics.tokensPerSecond.coerceAtLeast(0.0)
-                    updateAssistantMessage(assistantId) {
-                        it.copy(tokensPerSecond = tokensPerSecond, latencyMs = latencyMs)
-                    }
+                    stream.setMetrics(tokensPerSecond, latencyMs)
                 }
             }
         }
@@ -873,7 +820,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * consumes the newline-delimited JSON response with `message.thinking` / `message.content`
      * deltas; the final `done` frame supplies the evaluation metrics for tokens/sec and latency.
      */
-    private suspend fun streamThroughLocalOllama(port: Int, assistantId: String) {
+    private suspend fun streamThroughLocalOllama(port: Int, generation: PlaygroundGeneration) {
         val state = _uiState.value
         val modelId = state.loadedModel?.descriptor?.id ?: state.settings.selectedModelId
 
@@ -910,9 +857,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
 
         val call = httpClient.newCall(builder.build())
-        activeHttpCall = call
+        generation.call = call
         val startedAtMs = SystemClock.elapsedRealtime()
         try {
+            // A stop before call registration has already cancelled this coroutine.
+            currentCoroutineContext().ensureActive()
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = runCatching { response.body.string() }
@@ -935,16 +884,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                         ProtocolJson.json.decodeFromString(OllamaChatResponse.serializer(), line)
                     }.getOrNull() ?: continue
 
-                    val thinkingDelta = chunk.message.thinking.orEmpty()
-                    val contentDelta = chunk.message.content
-                    if (thinkingDelta.isNotEmpty() || contentDelta.isNotEmpty()) {
-                        updateAssistantMessage(assistantId) { message ->
-                            message.copy(
-                                content = message.content + contentDelta,
-                                thinking = message.thinking + thinkingDelta,
-                            )
-                        }
-                    }
+                    generation.stream.append(chunk.message.content, chunk.message.thinking.orEmpty())
 
                     if (chunk.done) {
                         val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
@@ -963,14 +903,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                         } else {
                             elapsedMs
                         }
-                        updateAssistantMessage(assistantId) {
-                            it.copy(tokensPerSecond = tokensPerSecond, latencyMs = latencyMs)
-                        }
+                        generation.stream.setMetrics(tokensPerSecond, latencyMs)
                     }
                 }
             }
         } finally {
-            if (activeHttpCall === call) activeHttpCall = null
+            generation.call = null
             call.cancel()
         }
     }
@@ -981,23 +919,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             .filter { !it.isStreaming && it.content.isNotBlank() }
             .map { PromptMessage(role = it.role, content = it.content) }
 
-    /** Applies [transform] to the one playground bubble with [messageId], if it still exists. */
-    private fun updateAssistantMessage(
-        messageId: String,
-        transform: (PlaygroundMessage) -> PlaygroundMessage,
-    ) {
-        _uiState.update { state ->
-            val index = state.playgroundMessages.indexOfFirst { it.id == messageId }
-            if (index < 0) {
-                state
-            } else {
-                val updated = state.playgroundMessages.toMutableList()
-                updated[index] = transform(updated[index])
-                state.copy(playgroundMessages = updated)
-            }
-        }
-    }
-
     private fun describeError(error: Throwable): String {
         val message = error.message?.trim().orEmpty()
         return when {
@@ -1007,8 +928,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        activeHttpCall?.cancel()
-        playgroundJob?.cancel()
+        activeGeneration?.cancel()
         httpClient.dispatcher.cancelAll()
         super.onCleared()
     }

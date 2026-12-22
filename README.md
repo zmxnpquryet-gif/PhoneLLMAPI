@@ -33,7 +33,7 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 - **Instant smoke test** — a built-in, zero-download diagnostic engine lets you verify every endpoint before pulling a real model.
 - **Built to survive Doze** — foreground service, watchdog WakeLock, low-latency Wi-Fi lock, mDNS discovery, an HTTP port watchdog, and battery-optimization exemption.
 - **Optional Shizuku Turbo** — doze whitelist, pre-load RAM cleanup (`am kill-all`), and fixed-performance mode when Shizuku is available.
-- **Material 3 Expressive 1.5.0 UI** in six languages, with a LAN/Tailscale QR code, copyable client snippets, and a forced-landscape dashboard mode.
+- **Material 3 Expressive and Miuix UI** in six languages, with a LAN/Tailscale QR code, copyable client snippets, and a forced-landscape dashboard mode.
 
 ---
 
@@ -41,6 +41,7 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 
 | Version | Highlights |
 |---|---|
+| **v1.2.5** | Redesigned all five tabs with Material 3 Expressive and Miuix · navigation rail on wide screens · preserved drafts and scroll positions · fewer UI updates during chat and model downloads |
 | **v1.2.4** | HTTP **port watchdog** (5 s state monitor, 15 s TCP port probe, 15 s cooldown, in-place rebind without dropping the loaded model) · strict model-ID resolution (no more silent prefix/family fallback; 404 instead) · progressive Vulkan offload 64 → 32 → 16 → 8 → CPU with `GPU ALL` / `GPU 32L` / `CPU` reporting · Ktor idle timeout raised to 3,600 s |
 | **v1.2.3** | System One decision requests now report real tok/s (questions per forward pass ÷ inference time) in the dashboard, request log, and notification |
 | **v1.2.2** | Responsive landscape dashboard for tablets and foldables (model + metrics on the top row, full-width logs below, 250 dp cap) |
@@ -100,7 +101,7 @@ Per-request reasoning controls shared by both APIs and the app defaults:
 |---|---|
 | Ollama | `think`: `true` / `false`, `"low"` / `"medium"` / `"high"` / `"max"` / `"off"`, or an integer token budget · `options.thinking_budget` |
 | OpenAI | `reasoning_effort`, `enable_thinking`, `think`, `thinking_budget` |
-| App | Default Thinking switch, effort chips, budget slider, and direct input in Settings; effort chips in Playground |
+| App | Default Thinking switch, effort chips, budget slider, and direct input in Settings; effort chips in Chat |
 
 The budget is enforced inside the native decode loop. With thinking disabled, the model is prefilled with an empty `<think>​</think>` block (including Gemma 4 `<|channel>thought`) to skip reasoning. If a model does not close its thinking block within `num_predict`, raise `num_predict` or `thinking_budget`.
 
@@ -134,7 +135,10 @@ The app is fully functional without Shizuku; everything below activates only whe
 
 - Built with **Material 3 Expressive 1.5.0**: `MaterialExpressiveTheme`, `MotionScheme.expressive()`, `ShortNavigationBar`, `MaterialShapes`, `ContainedLoadingIndicator`, and `LinearWavyProgressIndicator`.
 - Android 12+ **Dynamic Color**, with a built-in Electric Cyan & Ultraviolet palette as the fallback.
-- Five tabs: **Dashboard** (start/stop, LAN / Tailscale Quick Connect QR, client snippets, telemetry, battery exemption), **Models** (GGUF hub), **Playground** (in-app test chat), **Logs** (live HTTP request log), and **Settings** (network/API/security, GPU, context, thinking, tuning, WakeLock, Shizuku).
+- Use **Home** for server controls, connection details and telemetry, **Models** for GGUF files, **Chat** to test a model, **Logs** for HTTP requests, and **Settings** for server and inference options.
+- At 700 dp or wider, navigation moves to the left. Switching tabs preserves list positions and the draft in Chat.
+- **Miuix 0.9.4** supplies switches, dropdown indicators and filter controls in the Material color scheme. Confirm numeric settings with the check mark or the keyboard’s Done key. Sliders apply when released.
+- Chat displays the first token immediately and batches subsequent bursts into 50 ms updates. Active downloads refresh on screen about every 100 ms. These intervals only affect the UI. API clients still receive the original stream.
 - **Forced-landscape dashboard mode** — a distraction-free monitor view with model, system metrics, and live logs; system bars hidden, screen kept awake, exit button and Back to leave. Phones use a two-column layout; tablets and foldables (roughly 760 dp × 520 dp and wider) put model + metrics on one top row with full-width logs underneath.
 - **Six languages**: English (default), 한국어, 日本語, 简体中文, 繁體中文, and Español — with Android 13+ per-app language selection and an in-app language picker on Android 8–12.
 - Adaptive and monochrome themed launcher icon plus a dedicated status-bar notification icon.
@@ -154,7 +158,7 @@ The app is fully functional without Shizuku; everything below activates only whe
 ```text
 ┌──────────────────────────── Android phone ────────────────────────────┐
 │  Jetpack Compose UI  ·  Material 3 Expressive  ·  6 languages         │
-│  Dashboard · Models · Playground · Logs · Settings · Landscape mode   │
+│  Home · Models · Chat · Logs · Settings · Landscape mode              │
 │                                                                       │
 │  core-server    Ktor CIO HTTP server · Ollama, OpenAI & System One    │
 │                 routes · Bearer auth · rate limit · request logs      │
@@ -191,17 +195,17 @@ The app is fully functional without Shizuku; everything below activates only whe
 
 ### 1. Install the app
 
-Grab the latest APK from [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest) — for **v1.2.4** that is `PhoneLLMAPI-v1.2.4-arm64-release.apk` — and install it on the phone, or sideload with ADB:
+For a new installation or an update to a release-signed build, download `PhoneLLMAPI-v1.2.5-arm64-release.apk` from [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest). Open the APK on the phone or use ADB.
 
 ```bash
-adb install -r PhoneLLMAPI-v1.2.4-arm64-release.apk
+adb install -r PhoneLLMAPI-v1.2.5-arm64-release.apk
 ```
 
-> **Signing:** release APKs are signed with the release key (`CN=PhoneLLMAPI`), while v1.1.1 and earlier (and the `legacy-upgrade` APKs) use a debug key. To update an existing debug-signed install without losing data, install `PhoneLLMAPI-v1.2.4-arm64-legacy-upgrade.apk`. To switch to the release key, uninstall the old app first — this removes app data and downloaded models.
+> **Updating from v1.1.1 or earlier, or a previous legacy build?** Use `PhoneLLMAPI-v1.2.5-arm64-legacy-upgrade.apk` to keep the original debug signature. Android requires matching signatures for updates. Uninstalling deletes app data and downloaded models.
 
 ### 2. Start the server
 
-Open **PhoneLLMAPI** → **Dashboard** → **Start API Server**. The server listens on `0.0.0.0:11434` by default. The Dashboard shows the LAN, Tailscale, and VPN URLs, a QR code for quick client setup, the current model, and live telemetry.
+Open **PhoneLLMAPI** → **Home** → **Start server**. The server listens on `0.0.0.0:11434` by default. The Dashboard shows the LAN, Tailscale, and VPN URLs, a QR code for quick client setup, the current model, and live telemetry.
 
 ### 3. Smoke-test from your computer
 
@@ -510,8 +514,8 @@ The Gradle wrapper pins **Gradle 9.3.1**, **Android Gradle Plugin 9.1.1**, and *
 git clone --recurse-submodules https://github.com/zmxnpquryet-gif/PhoneLLMAPI.git
 cd PhoneLLMAPI
 
-# Unit tests for protocol, engine, and the Ktor integration suite
-./gradlew :core-protocol:test :core-engine:test :core-server:test
+# App, protocol and engine tests plus the Ktor integration suite
+./gradlew :app:testDebugUnitTest :core-protocol:test :core-engine:test :core-server:test
 
 # ARM64 release APK (R8 minified, resources shrunk) -> app/build/outputs/apk/release/
 ./gradlew :app:assembleRelease
@@ -551,7 +555,7 @@ Release builds are signed with your keystore when these environment variables (o
 | Layer | Choice |
 |---|---|
 | Language | Kotlin 2.4.21, Java/Kotlin target 21 |
-| UI | Jetpack Compose (BOM 2026.12.00), Material 3 `1.5.0` (Expressive), `graphics-shapes` 1.1.0 |
+| UI | Jetpack Compose (BOM 2026.12.00), Material 3 `1.5.0` (Expressive), Miuix `0.9.4`, `graphics-shapes` 1.1.0 |
 | HTTP server | Ktor `3.6.3` — CIO engine, ContentNegotiation, CORS, StatusPages |
 | Serialization | kotlinx.serialization `1.13.0` |
 | Concurrency | kotlinx.coroutines `1.11.0` |
@@ -560,7 +564,7 @@ Release builds are signed with your keystore when these environment variables (o
 | Native core | `ggml-org/llama.cpp` master submodule (llama.cpp 1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | Build | Gradle 9.3.1, Android Gradle Plugin 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| App version | `1.2.4` (versionCode 10) |
+| App version | `1.2.5` (versionCode 11) |
 
 ---
 

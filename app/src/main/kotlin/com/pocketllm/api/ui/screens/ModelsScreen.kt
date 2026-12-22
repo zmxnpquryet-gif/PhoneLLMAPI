@@ -1,75 +1,81 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.pocketllm.api.ui.screens
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketllm.api.R
 import com.pocketllm.api.data.CatalogModel
+import com.pocketllm.api.data.DownloadProgress
 import com.pocketllm.api.data.ModelCatalog
 import com.pocketllm.api.data.ModelTier
+import com.pocketllm.api.engine.KvCacheType
 import com.pocketllm.api.engine.ModelDescriptor
 import com.pocketllm.api.engine.RamBudgetAdvisor
-import com.pocketllm.api.ui.PocketLlmUiState
+import com.pocketllm.api.ui.ModelsUiState
 import com.pocketllm.api.ui.components.ExpressiveSectionHeader
 import com.pocketllm.api.ui.components.ExpressiveStatusBadge
 import com.pocketllm.api.ui.components.ExpressiveWavyDownloadBar
-import com.pocketllm.api.ui.theme.PocketColors
+import com.pocketllm.api.ui.components.PocketPageHeader
+import com.pocketllm.api.ui.components.PocketTabs
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import java.util.Locale
 
 @Composable
 fun ModelsScreen(
-    state: PocketLlmUiState,
+    state: ModelsUiState,
     onLoadModel: (String) -> Unit,
     onUnloadModel: () -> Unit,
     onDownloadCatalog: (CatalogModel) -> Unit,
@@ -78,107 +84,63 @@ fun ModelsScreen(
     onImportGguf: () -> Unit,
     onDeleteModel: (String) -> Unit,
 ) {
-    var selectedTierName by rememberSaveable { mutableStateOf("ALL") }
-    val realInstalledModels = state.installedModels.filterNot { it.isBuiltInDiagnostic }
-    val diagnosticModel = state.installedModels.firstOrNull { it.isBuiltInDiagnostic }
-    val installedIds = realInstalledModels.map { it.id.lowercase() }.toSet()
-    val filteredCatalog = if (selectedTierName == "ALL") {
-        ModelCatalog.models
-    } else {
-        ModelCatalog.models.filter { it.tier.name == selectedTierName }
+    var selectedTier by rememberSaveable { mutableStateOf<ModelTier?>(null) }
+    val (installed, diagnostics) = remember(state.installedModels) {
+        state.installedModels.partition { !it.isBuiltInDiagnostic }
     }
-    val availRamBytes = state.deviceHealth.availableRamBytes.takeIf { it > 0L } ?: (4L * 1024 * 1024 * 1024)
-    val availRamGb = availRamBytes / (1024.0 * 1024.0 * 1024.0)
+    val installedIds = remember(installed) { installed.associate { it.id.lowercase() to it.id } }
+    val catalog = remember(selectedTier) {
+        selectedTier?.let { tier -> ModelCatalog.models.filter { it.tier == tier } } ?: ModelCatalog.models
+    }
+    val availableRam = state.deviceHealth.availableRamBytes.takeIf { it > 0L } ?: (4L * 1024 * 1024 * 1024)
+    val ramGb = availableRam / (1024.0 * 1024.0 * 1024.0)
+    val loadedId = state.loadedModel?.descriptor?.id
+    val loadingId = state.settings.selectedModelId.takeIf { state.isModelLoading }
+    val contextLength = state.settings.contextLength
+    val kvCacheType = state.settings.kvCacheType
+    val downloads = rememberUpdatedState(state.downloads)
 
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(324.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Header + Local SAF Import Banner
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.models_hub_title),
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Black,
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.models_hub_subtitle,
-                                    realInstalledModels.size,
-                                    availRamGb,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+        item(key = "hub", span = { GridItemSpan(maxLineSpan) }) {
+            PocketPageHeader(
+                title = stringResource(R.string.models_hub_title),
+                subtitle = stringResource(R.string.models_hub_subtitle, installed.size, ramGb),
+                trailing = if (installed.isEmpty()) null else {
+                    {
+                        FilledIconButton(onClick = onImportGguf) {
+                            Icon(Icons.Rounded.FileUpload, stringResource(R.string.models_btn_import))
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.Memory,
-                            contentDescription = null,
-                            modifier = Modifier.size(30.dp),
-                        )
                     }
-
-                    Button(
-                        onClick = onImportGguf,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.FileUpload, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.models_btn_import), fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // 2. Installed Models
-        item {
-            ExpressiveSectionHeader(
-                title = stringResource(R.string.models_installed_title),
-                subtitle = stringResource(R.string.models_installed_subtitle),
+                },
             )
         }
 
-        if (realInstalledModels.isEmpty()) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Text(
-                        text = stringResource(R.string.models_installed_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
+        if (installed.isEmpty()) {
+            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                EmptyLibrary(onImportGguf)
             }
         } else {
-            items(realInstalledModels, key = { it.id }) { model ->
+            item(key = "library", span = { GridItemSpan(maxLineSpan) }) {
+                ExpressiveSectionHeader(
+                    title = stringResource(R.string.models_installed_title),
+                    subtitle = stringResource(R.string.models_installed_subtitle),
+                )
+            }
+            // A downloaded model also appears in the catalog with the same Ollama tag.
+            items(installed, key = { "installed:${it.id}" }, contentType = { "installed" }) { model ->
                 InstalledModelCard(
                     model = model,
-                    isLoaded = state.loadedModel?.descriptor?.id == model.id,
-                    isLoading = state.isModelLoading && state.settings.selectedModelId == model.id,
-                    kvCacheType = state.settings.kvCacheType,
-                    contextLength = state.settings.contextLength,
-                    availableRamBytes = availRamBytes,
+                    isLoaded = loadedId == model.id,
+                    isLoading = loadingId == model.id,
+                    kvCacheType = kvCacheType,
+                    contextLength = contextLength,
+                    availableRamBytes = availableRam,
                     onLoad = { onLoadModel(model.id) },
                     onUnload = onUnloadModel,
                     onDelete = { onDeleteModel(model.id) },
@@ -186,77 +148,97 @@ fun ModelsScreen(
             }
         }
 
-        // 3. 2026 Verified Hugging Face Catalog
-        item {
-            Spacer(Modifier.height(4.dp))
+        item(key = "catalog", span = { GridItemSpan(maxLineSpan) }) {
             ExpressiveSectionHeader(
                 title = stringResource(R.string.models_catalog_title),
                 subtitle = stringResource(R.string.models_catalog_subtitle),
             )
         }
+        item(key = "tiers", span = { GridItemSpan(maxLineSpan) }) {
+            CatalogFilters(selectedTier, onSelect = { selectedTier = it })
+        }
 
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        items(catalog, key = { "catalog:${it.ollamaTag}" }, contentType = { "catalog" }) { item ->
+            val tag = item.ollamaTag
+            val installedId = installedIds[tag.lowercase()]
+            CatalogModelCard(
+                item = item,
+                ramTight = item.minRamGb > ramGb * 1.15,
             ) {
-                FilterChip(
-                    selected = selectedTierName == "ALL",
-                    onClick = { selectedTierName = "ALL" },
-                    label = { Text(stringResource(R.string.models_filter_all, ModelCatalog.models.size)) },
-                )
-                ModelTier.entries.forEach { tier ->
-                    FilterChip(
-                        selected = selectedTierName == tier.name,
-                        onClick = { selectedTierName = tier.name },
-                        label = { Text(stringResource(tier.labelRes())) },
+                if (installedId != null) {
+                    InstalledCatalogActions(
+                        isLoaded = loadedId == installedId,
+                        isLoading = loadingId == installedId,
+                        onLoad = { onLoadModel(installedId) },
+                        onUnload = onUnloadModel,
+                    )
+                } else {
+                    // Read the current map here so a download only invalidates its own controls.
+                    val progress by remember(tag) { derivedStateOf { downloads.value[tag] } }
+                    CatalogDownload(
+                        progress = progress,
+                        approxBytes = item.approxBytes,
+                        onDownload = { onDownloadCatalog(item) },
+                        onPause = { onPauseDownload(tag) },
+                        onCancel = { onCancelDownload(tag) },
                     )
                 }
             }
         }
 
-        items(filteredCatalog, key = { it.ollamaTag }) { item ->
-            val download = state.downloads[item.ollamaTag]
-            val alreadyInstalled = installedIds.contains(item.ollamaTag.lowercase())
-            CatalogModelCard(
-                item = item,
-                isInstalled = alreadyInstalled,
-                downloadProgress = download,
-                availableRamGb = availRamGb,
-                onDownload = { onDownloadCatalog(item) },
-                onPause = { onPauseDownload(item.ollamaTag) },
-                onCancel = { onCancelDownload(item.ollamaTag) },
-                onLoad = { onLoadModel(item.ollamaTag) },
-            )
-        }
-
-        if (diagnosticModel != null) {
-            item {
-                Spacer(Modifier.height(4.dp))
+        diagnostics.firstOrNull()?.let { model ->
+            item(key = "diagnostics", span = { GridItemSpan(maxLineSpan) }) {
                 ExpressiveSectionHeader(
                     title = stringResource(R.string.models_dev_section_title),
                     subtitle = stringResource(R.string.models_dev_section_subtitle),
                 )
             }
-            item(key = diagnosticModel.id) {
+            item(key = "diagnostic:${model.id}", contentType = "installed") {
                 InstalledModelCard(
-                    model = diagnosticModel,
-                    isLoaded = state.loadedModel?.descriptor?.id == diagnosticModel.id,
-                    isLoading = state.isModelLoading && state.settings.selectedModelId == diagnosticModel.id,
-                    kvCacheType = state.settings.kvCacheType,
-                    contextLength = state.settings.contextLength,
-                    availableRamBytes = availRamBytes,
-                    onLoad = { onLoadModel(diagnosticModel.id) },
+                    model = model,
+                    isLoaded = loadedId == model.id,
+                    isLoading = loadingId == model.id,
+                    kvCacheType = kvCacheType,
+                    contextLength = contextLength,
+                    availableRamBytes = availableRam,
+                    onLoad = { onLoadModel(model.id) },
                     onUnload = onUnloadModel,
-                    onDelete = { onDeleteModel(diagnosticModel.id) },
                 )
             }
         }
-
-        item { Spacer(Modifier.height(12.dp)) }
     }
+}
+
+@Composable
+private fun EmptyLibrary(onImportGguf: () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = stringResource(R.string.models_installed_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = onImportGguf, shapes = ButtonDefaults.shapes()) {
+                ActionLabel(Icons.Rounded.FileUpload, stringResource(R.string.models_btn_import))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogFilters(selected: ModelTier?, onSelect: (ModelTier?) -> Unit) {
+    val all = stringResource(R.string.models_filter_all, ModelCatalog.models.size)
+    val tiers = ModelTier.entries
+    PocketTabs(
+        tabs = listOf(all) + tiers.map { stringResource(it.labelRes()) },
+        selectedIndex = selected?.let { it.ordinal + 1 } ?: 0,
+        onSelect = { index -> onSelect(tiers.getOrNull(index - 1)) },
+        minTabWidth = 128.dp,
+    )
 }
 
 @Composable
@@ -264,129 +246,95 @@ private fun InstalledModelCard(
     model: ModelDescriptor,
     isLoaded: Boolean,
     isLoading: Boolean,
-    kvCacheType: com.pocketllm.api.engine.KvCacheType,
+    kvCacheType: KvCacheType,
     contextLength: Int,
     availableRamBytes: Long,
     onLoad: () -> Unit,
     onUnload: () -> Unit,
-    onDelete: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
-    val estimate = RamBudgetAdvisor.estimateBytes(
-        modelSizeBytes = model.sizeBytes,
-        contextLength = contextLength,
-        kvCacheType = kvCacheType,
-        availableRamBytes = availableRamBytes,
-    )
-
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.large,
         color = if (isLoaded) {
-            MaterialTheme.colorScheme.secondaryContainer
+            MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            MaterialTheme.colorScheme.surfaceContainerLowest
         },
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = model.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = model.id,
-                        style = PocketMonoStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+            ModelHeading(model.displayName, model.id) {
                 if (isLoaded) {
                     ExpressiveStatusBadge(
                         label = stringResource(R.string.state_loaded),
                         isActive = true,
-                        activeColor = PocketColors.Emerald,
+                        activeColor = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                TagChip(
-                    if (model.isBuiltInDiagnostic) {
-                        stringResource(R.string.models_tag_diagnostic)
-                    } else {
-                        formatBytes(model.sizeBytes)
-                    },
-                )
-                TagChip(model.quantization)
-                if (model.supportsThinking) TagChip("Thinking")
-                if (model.isEmbedding) TagChip("Embedding")
+                if (model.isBuiltInDiagnostic) {
+                    ModelTag(stringResource(R.string.models_tag_diagnostic))
+                } else {
+                    ModelTag(remember(model.sizeBytes) { formatBytes(model.sizeBytes) })
+                }
+                ModelTag(model.quantization)
+                if (model.supportsThinking) ModelTag(stringResource(R.string.playground_chip_thinking))
+                if (model.isEmbedding) ModelTag(stringResource(R.string.models_tier_embedding))
+                if (model.isDecisionModel) ModelTag(stringResource(R.string.models_tier_system_one))
             }
 
-            if (!model.isBuiltInDiagnostic && !estimate.fitsComfortably) {
-                Text(
-                    text = stringResource(
-                        R.string.models_installed_ram_warning,
-                        (estimate.totalEstimatedBytes / (1024L * 1024L)).toInt(),
-                        (availableRamBytes / (1024L * 1024L)).toInt(),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            if (!model.isBuiltInDiagnostic) {
+                val estimate = remember(model.sizeBytes, contextLength, kvCacheType, availableRamBytes) {
+                    RamBudgetAdvisor.estimateBytes(
+                        modelSizeBytes = model.sizeBytes,
+                        contextLength = contextLength,
+                        kvCacheType = kvCacheType,
+                        availableRamBytes = availableRamBytes,
+                    )
+                }
+                if (!estimate.fitsComfortably) {
+                    ModelWarning(
+                        stringResource(
+                            R.string.models_installed_ram_warning,
+                            (estimate.totalEstimatedBytes / (1024L * 1024L)).toInt(),
+                            (availableRamBytes / (1024L * 1024L)).toInt(),
+                        ),
+                    )
+                }
             }
 
             if (isLoading) {
-                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                ExpressiveWavyDownloadBar(progress = null, label = stringResource(R.string.dashboard_model_loading))
             }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isLoaded) {
-                    OutlinedButton(
-                        onClick = onUnload,
-                        modifier = Modifier.weight(1f),
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.Eject, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.models_btn_unload))
-                    }
-                } else {
-                    FilledTonalButton(
-                        onClick = onLoad,
-                        enabled = !isLoading,
-                        modifier = Modifier.weight(1f),
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.models_btn_load))
+                Button(
+                    onClick = if (isLoaded) onUnload else onLoad,
+                    enabled = !isLoading,
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    if (isLoaded) {
+                        ActionLabel(Icons.Rounded.Eject, stringResource(R.string.models_btn_unload))
+                    } else {
+                        ActionLabel(Icons.Rounded.PlayArrow, stringResource(R.string.models_btn_load))
                     }
                 }
-
-                if (!model.isBuiltInDiagnostic) {
-                    IconButton(onClick = onDelete) {
+                if (onDelete != null) {
+                    IconButton(onClick = onDelete, enabled = !isLoading) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.cd_delete_model),
+                            contentDescription = "${stringResource(R.string.cd_delete_model)} · ${model.displayName}",
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -397,328 +345,217 @@ private fun InstalledModelCard(
 }
 
 @Composable
-private fun CatalogModelCard(
-    item: CatalogModel,
-    isInstalled: Boolean,
-    downloadProgress: com.pocketllm.api.data.DownloadProgress?,
-    availableRamGb: Double,
-    onDownload: () -> Unit,
-    onPause: () -> Unit,
-    onCancel: () -> Unit,
-    onLoad: () -> Unit,
-) {
-    val ramTight = item.minRamGb > availableRamGb * 1.15
-    val descriptionRes = catalogDescriptionRes(item.ollamaTag)
-    val descriptionText = if (descriptionRes != null) stringResource(descriptionRes) else item.descriptionKo
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
+private fun CatalogModelCard(item: CatalogModel, ramTight: Boolean, actions: @Composable () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${item.ollamaTag} · ${item.repoId}",
-                        style = PocketMonoStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                TagChip(stringResource(item.tier.labelRes()))
+            ModelHeading(item.displayName, "${item.ollamaTag} · ${item.repoId}") {
+                ModelTag(stringResource(item.tier.labelRes()), highlighted = true)
             }
-
             Text(
-                text = descriptionText,
+                text = catalogDescriptionRes(item.ollamaTag)?.let { stringResource(it) } ?: item.descriptionKo,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                TagChip(formatBytes(item.approxBytes))
-                TagChip("${item.paramSize} · ${item.quantization}")
-                TagChip(stringResource(R.string.models_tag_rec_ram, item.minRamGb))
-                if (item.supportsThinking) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Text("Thinking", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                if (item.isDecisionModel) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Text(
-                            text = "System One",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
+                ModelTag("${item.paramSize} · ${item.quantization}")
+                ModelTag(stringResource(R.string.models_tag_rec_ram, item.minRamGb))
+                if (item.supportsThinking) ModelTag(stringResource(R.string.playground_chip_thinking))
             }
-
-            if (ramTight) {
-                Text(
-                    text = stringResource(R.string.models_ram_tight_warning),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-
-            val dlStatus = downloadProgress?.status
-            val isActiveDownload = downloadProgress != null &&
-                (dlStatus == "downloading" || dlStatus == "verifying")
-            val isPausedDownload = downloadProgress != null &&
-                (dlStatus == "paused" || dlStatus == "cancelled")
-            val isFailedDownload = downloadProgress != null &&
-                (dlStatus == "failed" || downloadProgress.error != null)
-
-            if (isInstalled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = PocketColors.Emerald,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            stringResource(R.string.models_status_installed),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    FilledTonalButton(onClick = onLoad, shape = CircleShape) {
-                        Text(stringResource(R.string.models_btn_load_short))
-                    }
-                }
-            } else if (isActiveDownload) {
-                val speedMb = downloadProgress.bytesPerSec / (1024.0 * 1024.0)
-                val barLabel = if (dlStatus == "verifying") {
-                    stringResource(R.string.models_download_verifying)
-                } else {
-                    String.format(
-                        Locale.US,
-                        "%s / %s (%.1f MB/s)",
-                        formatBytes(downloadProgress.downloadedBytes),
-                        formatBytes(downloadProgress.totalBytes.takeIf { it > 0 } ?: item.approxBytes),
-                        speedMb,
-                    )
-                }
-                ExpressiveWavyDownloadBar(
-                    progress = if (dlStatus == "verifying") null else if (downloadProgress.totalBytes > 0) downloadProgress.fraction else null,
-                    label = barLabel,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onPause,
-                        modifier = Modifier.weight(1f),
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            stringResource(R.string.action_pause),
-                            maxLines = 1,
-                            softWrap = false,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onCancel,
-                        modifier = Modifier.weight(1f),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            stringResource(R.string.action_cancel),
-                            maxLines = 1,
-                            softWrap = false,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            } else if (isPausedDownload) {
-                val total = downloadProgress.totalBytes.takeIf { it > 0 } ?: item.approxBytes
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.models_download_paused,
-                                formatBytes(downloadProgress.downloadedBytes),
-                                formatBytes(total),
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "${(downloadProgress.fraction * 100f).toInt()}%",
-                            style = PocketMonoStyle,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { downloadProgress.fraction },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = onDownload,
-                            modifier = Modifier.weight(1f),
-                            shape = CircleShape,
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(R.string.action_resume),
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onCancel,
-                            modifier = Modifier.weight(1f),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(R.string.action_cancel),
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            } else {
-                if (isFailedDownload) {
-                    val downloadError = downloadProgress.error
-                        ?: stringResource(R.string.models_download_failed_default)
-                    Text(
-                        text = stringResource(R.string.models_download_failed, downloadError),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = onDownload,
-                            modifier = Modifier.weight(1f),
-                            shape = CircleShape,
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(R.string.action_retry),
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onCancel,
-                            modifier = Modifier.weight(1f),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(R.string.action_cancel),
-                                maxLines = 1,
-                                softWrap = false,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                } else {
-                    Button(
-                        onClick = onDownload,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            stringResource(R.string.models_btn_download, formatBytes(item.approxBytes)),
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
+            if (ramTight) ModelWarning(stringResource(R.string.models_ram_tight_warning))
+            actions()
         }
     }
 }
 
 @Composable
-private fun TagChip(text: String) {
+private fun ModelHeading(title: String, id: String, badge: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(end = 8.dp).semantics { heading() },
+            )
+            badge()
+        }
+        Text(
+            text = id,
+            style = PocketMonoStyle,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ModelTag(text: String, highlighted: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shape = MaterialTheme.shapes.extraSmall,
+        color = if (highlighted) colors.secondaryContainer else colors.surfaceContainer,
+        contentColor = if (highlighted) colors.onSecondaryContainer else colors.onSurfaceVariant,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
         )
     }
+}
+
+@Composable
+private fun ModelWarning(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun InstalledCatalogActions(
+    isLoaded: Boolean,
+    isLoading: Boolean,
+    onLoad: () -> Unit,
+    onUnload: () -> Unit,
+) {
+    if (isLoading) {
+        ExpressiveWavyDownloadBar(progress = null, label = stringResource(R.string.dashboard_model_loading))
+        return
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(end = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = stringResource(if (isLoaded) R.string.state_loaded else R.string.models_status_installed),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        FilledTonalButton(onClick = if (isLoaded) onUnload else onLoad, shapes = ButtonDefaults.shapes()) {
+            Text(stringResource(if (isLoaded) R.string.models_btn_unload else R.string.models_btn_load_short))
+        }
+    }
+}
+
+@Composable
+private fun CatalogDownload(
+    progress: DownloadProgress?,
+    approxBytes: Long,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val total = progress?.totalBytes?.takeIf { it > 0L } ?: approxBytes
+    val size = remember(total) { formatBytes(total) }
+    when {
+        progress == null || progress.status == "completed" -> {
+            FilledTonalButton(
+                onClick = onDownload,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ActionLabel(Icons.Rounded.Download, stringResource(R.string.models_btn_download, size))
+            }
+        }
+
+        progress.status == "downloading" || progress.status == "verifying" -> {
+            val verifying = progress.status == "verifying"
+            val label = if (verifying) {
+                stringResource(R.string.models_download_verifying)
+            } else {
+                remember(progress.downloadedBytes, progress.bytesPerSec, size) {
+                    String.format(
+                        Locale.US,
+                        "%s / %s (%.1f MB/s)",
+                        formatBytes(progress.downloadedBytes),
+                        size,
+                        progress.bytesPerSec / (1024.0 * 1024.0),
+                    )
+                }
+            }
+            ExpressiveWavyDownloadBar(
+                progress = progress.fraction.takeIf { !verifying && progress.totalBytes > 0L },
+                label = label,
+            )
+            DownloadControls(Icons.Rounded.Pause, R.string.action_pause, onPause, onCancel)
+        }
+
+        progress.status == "paused" || progress.status == "cancelled" -> {
+            val paused = stringResource(R.string.models_download_paused, formatBytes(progress.downloadedBytes), size)
+            Text(
+                text = if (progress.totalBytes > 0) "$paused · ${(progress.fraction * 100f).toInt()}%" else paused,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth())
+            DownloadControls(Icons.Rounded.PlayArrow, R.string.action_resume, onDownload, onCancel)
+        }
+
+        else -> {
+            val error = progress.error ?: stringResource(R.string.models_download_failed_default)
+            ModelWarning(stringResource(R.string.models_download_failed, error))
+            DownloadControls(Icons.Rounded.Download, R.string.action_retry, onDownload, onCancel)
+        }
+    }
+}
+
+@Composable
+private fun DownloadControls(
+    icon: ImageVector,
+    @StringRes label: Int,
+    onAction: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = onAction,
+            modifier = Modifier.weight(1f),
+            shapes = ButtonDefaults.shapes(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            ActionLabel(icon, stringResource(label))
+        }
+        TextButton(
+            onClick = onCancel,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) {
+            Text(stringResource(R.string.action_cancel))
+        }
+    }
+}
+
+@Composable
+private fun ActionLabel(icon: ImageVector, label: String) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(label, textAlign = TextAlign.Center)
 }
 
 private fun formatBytes(bytes: Long): String {

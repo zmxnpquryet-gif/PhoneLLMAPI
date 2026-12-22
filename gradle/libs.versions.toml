@@ -6,6 +6,7 @@ serialization = "1.13.0"
 ktor = "3.6.3"
 composeBom = "2026.12.00"
 material3 = "1.5.0"
+miuix = "0.9.4"
 materialIconsExtended = "1.7.8"
 graphicsShapes = "1.1.0"
 coreKtx = "1.20.0"
@@ -46,6 +47,7 @@ androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
 androidx-compose-animation = { module = "androidx.compose.animation:animation" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "material3" }
+miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended", version.ref = "materialIconsExtended" }
 androidx-graphics-shapes = { module = "androidx.graphics:graphics-shapes", version.ref = "graphicsShapes" }
 

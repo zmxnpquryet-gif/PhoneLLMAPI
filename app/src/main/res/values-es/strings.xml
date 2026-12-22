@@ -157,24 +157,24 @@
     <string name="catalog_desc_qwen3_embedding_06b">Modelo de embeddings de alta precisión para más de 100 idiomas (Q8_0, contexto de 32K) para pipelines RAG multilingües.</string>
 
     <!-- Playground Screen -->
-    <string name="playground_title">Pruebas de la API en el dispositivo</string>
+    <string name="playground_title">Pruebas de API</string>
     <string name="playground_mode_http">Flujo HTTP /api/chat</string>
     <string name="playground_mode_direct">Llamada directa al motor</string>
     <string name="playground_diagnostic_label">Modo de prueba de API (sin GGUF instalado)</string>
     <string name="playground_chip_thinking">Thinking</string>
     <string name="playground_chip_json">Modo JSON</string>
-    <string name="playground_chip_system">Prompt de sistema</string>
+    <string name="playground_chip_system">Sistema</string>
     <string name="playground_system_label">Prompt de sistema</string>
     <string name="playground_empty_title">Prueba tu API LLM local</string>
     <string name="playground_empty_desc">Cuando el servidor está en ejecución, los prompts se transmiten directamente a través de localhost /api/chat NDJSON.</string>
     <string name="playground_sample_1">Preséntate brevemente en un párrafo.</string>
     <string name="playground_sample_2">Devuelve una lista JSON con 3 ideas rápidas para una excursión de un día.</string>
     <string name="playground_sample_3">Resume 3 ventajas de ejecutar un servidor llama.cpp local.</string>
-    <string name="playground_input_hint">Envía un prompt a tu API LLM local…</string>
+    <string name="playground_input_hint">Escribe un mensaje…</string>
     <string name="playground_thinking_header">Razonamiento (Thinking)</string>
 
     <!-- Logs Screen -->
-    <string name="logs_title">Monitor de solicitudes de API en vivo</string>
+    <string name="logs_title">Registro de API</string>
     <string name="logs_subtitle">Activas %1$d · En cola %2$d · Rechazadas %3$d</string>
     <string name="logs_stat_total">Solicitudes</string>
     <string name="logs_stat_tokens">Tokens</string>

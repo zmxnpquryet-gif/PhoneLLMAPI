@@ -11,31 +11,38 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -50,7 +57,9 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -59,17 +68,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pocketllm.api.R
 import com.pocketllm.api.server.ServerState
@@ -79,22 +93,27 @@ import com.pocketllm.api.system.NetworkAddressEntry
 import com.pocketllm.api.system.NetworkAddressKind
 import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.system.QrCodeGenerator
-import com.pocketllm.api.ui.PocketLlmUiState
+import com.pocketllm.api.system.QrMatrix
+import com.pocketllm.api.ui.DashboardUiState
 import com.pocketllm.api.ui.components.AmKillAllConfirmDialog
 import com.pocketllm.api.ui.components.AmKillAllWarningBanner
 import com.pocketllm.api.ui.components.CopyableSnippetCard
 import com.pocketllm.api.ui.components.ExpressiveMetricTile
 import com.pocketllm.api.ui.components.ExpressiveSectionHeader
 import com.pocketllm.api.ui.components.ExpressiveStatusBadge
+import com.pocketllm.api.ui.components.PocketPageHeader
+import com.pocketllm.api.ui.components.PocketTabs
 import com.pocketllm.api.ui.components.QrCodeCanvas
 import com.pocketllm.api.ui.theme.PocketColors
 import com.pocketllm.api.ui.theme.PocketMonoStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DashboardScreen(
-    state: PocketLlmUiState,
+    state: DashboardUiState,
     baseUrl: String,
     overlayEndpoints: List<Pair<NetworkAddressEntry, String>> = emptyList(),
     onToggleServer: () -> Unit,
@@ -106,8 +125,6 @@ fun DashboardScreen(
     onClearKv: () -> Unit,
     onEnterDashboardMode: () -> Unit = {},
 ) {
-    val isRunning = state.serverState is ServerState.Running
-    val isStarting = state.serverState is ServerState.Starting
     var showQrDialog by remember { mutableStateOf(false) }
     var showReclaimConfirm by remember { mutableStateOf(false) }
     var selectedSnippetIdx by rememberSaveable { mutableIntStateOf(0) }
@@ -125,27 +142,6 @@ fun DashboardScreen(
         }
     }
 
-    val heroContainer by animateColorAsState(
-        targetValue = when (state.serverState) {
-            is ServerState.Running -> MaterialTheme.colorScheme.primaryContainer
-            is ServerState.Starting -> MaterialTheme.colorScheme.secondaryContainer
-            is ServerState.Error -> MaterialTheme.colorScheme.errorContainer
-            is ServerState.Stopped -> MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "heroContainer",
-    )
-    val heroContent by animateColorAsState(
-        targetValue = when (state.serverState) {
-            is ServerState.Running -> MaterialTheme.colorScheme.onPrimaryContainer
-            is ServerState.Starting -> MaterialTheme.colorScheme.onSecondaryContainer
-            is ServerState.Error -> MaterialTheme.colorScheme.onErrorContainer
-            is ServerState.Stopped -> MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "heroContent",
-    )
-
     val realModels = remember(state.installedModels) {
         state.installedModels.filterNot { it.isBuiltInDiagnostic }
     }
@@ -158,7 +154,6 @@ fun DashboardScreen(
     val apiKeyForSnippet = if (state.settings.requireAuth) state.settings.apiKey else null
 
     if (showQrDialog) {
-        val qrMatrix = remember(effectiveUrl) { QrCodeGenerator.generate(effectiveUrl) }
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
             shape = MaterialTheme.shapes.large,
@@ -171,13 +166,18 @@ fun DashboardScreen(
             },
             text = {
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    QrCodeCanvas(
-                        matrix = qrMatrix,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    key(effectiveUrl) {
+                        val matrix by produceState<QrMatrix?>(null) {
+                            value = withContext(Dispatchers.Default) { QrCodeGenerator.generate(effectiveUrl) }
+                        }
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+                            matrix?.let { QrCodeCanvas(it, Modifier.fillMaxWidth()) } ?: ContainedLoadingIndicator()
+                        }
+                    }
                     Text(
                         text = effectiveUrl,
                         style = PocketMonoStyle,
@@ -212,420 +212,138 @@ fun DashboardScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Header bar
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        item(key = "title") {
+            PocketPageHeader(
+                title = stringResource(R.string.app_name),
+                subtitle = stringResource(R.string.app_subtitle),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.app_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                FilledTonalIconButton(
+                    onClick = onEnterDashboardMode,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
                 ) {
-                    FilledTonalIconButton(
-                        onClick = onEnterDashboardMode,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Monitor,
-                            contentDescription = stringResource(R.string.cd_dashboard_mode),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    ExpressiveStatusBadge(
-                        label = when (state.serverState) {
-                            is ServerState.Running -> stringResource(R.string.dashboard_badge_live, state.serverState.port)
-                            is ServerState.Starting -> stringResource(R.string.dashboard_badge_starting)
-                            is ServerState.Error -> stringResource(R.string.dashboard_badge_error)
-                            is ServerState.Stopped -> stringResource(R.string.dashboard_badge_stopped)
-                        },
-                        isActive = isRunning,
-                        activeColor = PocketColors.Emerald,
-                    )
+                    Icon(Icons.Rounded.Monitor, stringResource(R.string.cd_dashboard_mode), Modifier.size(20.dp))
                 }
             }
         }
 
-        // 2. Hero Server Control Card (M3E expressive shape & motion)
-        item {
+        item(key = "server") {
+            val wifi = stringResource(R.string.dashboard_pill_wifi_low_latency)
+            val auth = stringResource(R.string.dashboard_pill_bearer_auth)
+            val layers = state.loadedModel?.config?.gpuLayers
+            val capabilities = remember(
+                state.settings, layers, state.networkInfo.tailscaleIp, state.mdnsActive,
+                state.wakeLockStatus.cpuWakeLockHeld, state.wakeLockStatus.wifiLockHeld, wifi, auth,
+            ) {
+                buildList {
+                    add("Ollama")
+                    if (state.settings.allowOpenAiCompat) add("OpenAI")
+                    add("System One")
+                    if (state.settings.enableGpu) {
+                        add(when {
+                            layers == null -> "Vulkan"
+                            layers >= 999 -> "GPU ALL"
+                            layers > 0 -> "GPU ${layers}L"
+                            else -> "CPU (GPU off)"
+                        })
+                    }
+                    if (state.networkInfo.tailscaleIp != null) add("Tailscale")
+                    if (state.mdnsActive) add("mDNS _ollama._tcp")
+                    if (state.wakeLockStatus.cpuWakeLockHeld) add("CPU WakeLock")
+                    if (state.wakeLockStatus.wifiLockHeld) add(wifi)
+                    if (state.settings.requireAuth) add(auth)
+                }
+            }
+            ServerPanel(
+                server = state.serverState,
+                baseUrl = baseUrl,
+                effectiveUrl = effectiveUrl,
+                endpoints = extraEndpoints,
+                host = state.settings.host,
+                capabilities = capabilities,
+                onEndpoint = { selectedEndpointOverride = it },
+                onToggle = onToggleServer,
+                onCopy = onCopyText,
+                onQr = { showQrDialog = true },
+            )
+        }
+
+        item(key = "models") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(32.dp),
-                color = heroContainer,
-                contentColor = heroContent,
-                tonalElevation = 4.dp,
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        val badgeShape = if (isRunning) {
-                            MaterialShapes.Sunny.toShape()
-                        } else {
-                            MaterialShapes.Cookie9Sided.toShape()
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(badgeShape)
-                                .background(
-                                    if (isRunning) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isStarting || state.isModelLoading) {
-                                ContainedLoadingIndicator(modifier = Modifier.size(38.dp))
-                            } else {
-                                Icon(
-                                    imageVector = if (isRunning) Icons.Rounded.Bolt else Icons.Rounded.RocketLaunch,
-                                    contentDescription = null,
-                                    tint = if (isRunning) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = when (val s = state.serverState) {
-                                    is ServerState.Running -> stringResource(R.string.dashboard_hero_running)
-                                    is ServerState.Starting -> stringResource(R.string.dashboard_hero_starting)
-                                    is ServerState.Error -> stringResource(R.string.dashboard_hero_error)
-                                    is ServerState.Stopped -> stringResource(R.string.dashboard_hero_stopped)
-                                },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = when (val s = state.serverState) {
-                                    is ServerState.Error -> s.message
-                                    else -> baseUrl
-                                },
-                                style = PocketMonoStyle,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (extraEndpoints.isNotEmpty() && state.serverState !is ServerState.Error) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    val isLocalhostOnly = !NetworkAddressResolver.isWildcardHost(state.settings.host)
-                                    extraEndpoints.forEach { (entry, url) ->
-                                        val isSelected = effectiveUrl == url
-                                        val kindLabel = when (entry.kind) {
-                                            NetworkAddressKind.TAILSCALE -> stringResource(R.string.dashboard_endpoint_tailscale)
-                                            NetworkAddressKind.VPN_PRIVATE -> stringResource(
-                                                R.string.dashboard_endpoint_vpn,
-                                                entry.interfaceName,
-                                            )
-                                            NetworkAddressKind.LAN -> stringResource(R.string.dashboard_endpoint_lan)
-                                        }
-                                        Surface(
-                                            onClick = {
-                                                selectedEndpointOverride = if (isSelected) baseUrl else url
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.52f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.24f)
-                                            },
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = PocketColors.Emerald.copy(alpha = 0.2f),
-                                                ) {
-                                                    Text(
-                                                        text = kindLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = PocketColors.Emerald,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                                    )
-                                                }
-                                                Text(
-                                                    text = if (isLocalhostOnly) {
-                                                        "$url (${stringResource(R.string.dashboard_endpoint_bind_all_hint)})"
-                                                    } else {
-                                                        url
-                                                    },
-                                                    style = PocketMonoStyle,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                IconButton(
-                                                    onClick = { onCopyText(url) },
-                                                    modifier = Modifier.size(28.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.ContentCopy,
-                                                        contentDescription = stringResource(R.string.cd_copy_url),
-                                                        modifier = Modifier.size(15.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Protocol & capability badges
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        MiniPill("Ollama /api/*")
-                        if (state.settings.allowOpenAiCompat) MiniPill("OpenAI /v1/*")
-                        MiniPill("System One /v1/systemone")
-                        if (state.settings.enableGpu) {
-                            val gpuLayers = state.loadedModel?.config?.gpuLayers
-                            MiniPill(
-                                when {
-                                    gpuLayers == null -> "GPU (Vulkan)"
-                                    gpuLayers > 0 -> if (gpuLayers >= 999) "GPU ALL" else "GPU ${gpuLayers}L"
-                                    else -> "CPU (GPU off)"
-                                },
-                            )
-                        }
-                        if (state.networkInfo.tailscaleIp != null) MiniPill("Tailscale")
-                        if (state.mdnsActive) MiniPill("mDNS _ollama._tcp")
-                        if (state.wakeLockStatus.cpuWakeLockHeld) MiniPill("CPU WakeLock")
-                        if (state.wakeLockStatus.wifiLockHeld) MiniPill(stringResource(R.string.dashboard_pill_wifi_low_latency))
-                        if (state.settings.requireAuth) MiniPill(stringResource(R.string.dashboard_pill_bearer_auth))
-                    }
-
-                    // Primary Start/Stop + Copy + QR controls
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = onToggleServer,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(54.dp),
-                            shape = CircleShape,
-                            colors = if (isRunning) {
-                                ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError,
-                                )
-                            } else {
-                                ButtonDefaults.buttonColors()
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(
-                                    if (isRunning) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server,
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-
-                        FilledTonalIconButton(
-                            onClick = { onCopyText(effectiveUrl) },
-                            modifier = Modifier.size(54.dp),
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.cd_copy_url))
-                        }
-
-                        FilledTonalIconButton(
-                            onClick = { showQrDialog = true },
-                            modifier = Modifier.size(54.dp),
-                        ) {
-                            Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.cd_qr_code))
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Battery optimization exemption warning banner if not exempt
-        if (!state.wakeLockStatus.batteryOptimizationIgnored) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Warning,
+                            Icons.Rounded.Memory,
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small)
+                                .padding(10.dp).size(22.dp),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.dashboard_doze_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = stringResource(R.string.dashboard_doze_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.dashboard_active_model_title), style = MaterialTheme.typography.titleMedium)
+                            val subtitle = when {
+                                loadedRealModel != null -> stringResource(
+                                    R.string.dashboard_active_model_loaded,
+                                    loadedRealModel.config.kvCacheType.name,
+                                    if (loadedRealModel.config.flashAttention) "FA ON" else "FA OFF",
+                                    loadedRealModel.kvCacheTokens,
+                                )
+                                selectedRealModelId != null -> stringResource(
+                                    R.string.dashboard_active_model_autoload, selectedRealModelId,
+                                )
+                                realModels.isEmpty() -> stringResource(R.string.dashboard_active_model_none)
+                                else -> stringResource(R.string.notification_model_none)
+                            }
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        FilledTonalButton(
-                            onClick = onRequestBatteryExempt,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        ) {
-                            Text(stringResource(R.string.action_allow), maxLines = 1, softWrap = false)
+                        if (state.loadedModel != null) {
+                            IconButton(onClick = onClearKv) {
+                                Icon(Icons.Rounded.DeleteSweep, stringResource(R.string.dashboard_btn_clear_kv))
+                            }
                         }
                     }
-                }
-            }
-        }
-
-        // 4. Active Model & KV-Cache Card
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ExpressiveSectionHeader(
-                        title = stringResource(R.string.dashboard_active_model_title),
-                        subtitle = loadedRealModel?.let {
-                            stringResource(
-                                R.string.dashboard_active_model_loaded,
-                                it.config.kvCacheType.name,
-                                if (it.config.flashAttention) "FA ON" else "FA OFF",
-                                it.kvCacheTokens,
-                            )
-                        } ?: if (selectedRealModelId != null) {
-                            stringResource(R.string.dashboard_active_model_autoload, selectedRealModelId)
-                        } else {
-                            stringResource(R.string.dashboard_active_model_none)
-                        },
-                        trailing = {
-                            if (state.loadedModel != null) {
-                                TextButton(onClick = onClearKv) {
-                                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.dashboard_btn_clear_kv), maxLines = 1, softWrap = false)
-                                }
-                            }
-                        },
-                    )
-
                     AnimatedVisibility(visible = state.isModelLoading) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = stringResource(R.string.dashboard_model_loading),
+                                stringResource(R.string.dashboard_model_loading),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                     }
-
                     if (realModels.isEmpty()) {
-                        Surface(
+                        FilledTonalButton(
+                            onClick = onOpenModelsTab,
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.dashboard_no_models_guide),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                FilledTonalButton(
-                                    onClick = onOpenModelsTab,
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.dashboard_btn_go_models), fontWeight = FontWeight.Bold)
-                                }
-                            }
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.dashboard_btn_go_models))
                         }
                     } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            realModels.forEach { model ->
-                                val selected = model.id == selectedRealModelId
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(realModels, key = { it.id }) { model ->
                                 FilterChip(
-                                    selected = selected,
+                                    selected = model.id == selectedRealModelId,
                                     onClick = { onSelectModel(model.id) },
-                                    label = {
-                                        Text(
-                                            text = model.id,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
+                                    label = { Text(model.id) },
                                 )
                             }
                         }
@@ -634,50 +352,55 @@ fun DashboardScreen(
             }
         }
 
-        // 5. Extreme Telemetry Bento 2x2 Grid
-        item {
-            ExpressiveSectionHeader(
-                title = stringResource(R.string.dashboard_telemetry_title),
-                subtitle = stringResource(
-                    R.string.dashboard_telemetry_subtitle,
-                    state.cpuTopology.socName,
-                    state.nativeBackendInfo,
-                ),
-                trailing = {
-                    FilledTonalButton(
-                        onClick = onEnterDashboardMode,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        if (!state.wakeLockStatus.batteryOptimizationIgnored) {
+            item(key = "battery") {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    onClick = onRequestBatteryExempt,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Monitor,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.BatteryChargingFull, null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.dashboard_doze_title), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                stringResource(R.string.dashboard_doze_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
-                            text = stringResource(R.string.dashboard_mode_enter),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
+                            stringResource(R.string.action_allow),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                },
+                }
+            }
+        }
+
+        item(key = "telemetryTitle") {
+            ExpressiveSectionHeader(
+                title = stringResource(R.string.dashboard_telemetry_title),
+                subtitle = stringResource(R.string.dashboard_telemetry_subtitle, state.cpuTopology.socName, state.nativeBackendInfo),
             )
         }
 
-        item {
+        item(key = "telemetry") {
             val health = state.deviceHealth
             val availGb = health.availableRamBytes / (1024.0 * 1024.0 * 1024.0)
             val totalGb = (health.totalRamBytes / (1024.0 * 1024.0 * 1024.0)).coerceAtLeast(0.1)
 
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.clip(MaterialTheme.shapes.large), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ExpressiveMetricTile(
                         title = stringResource(R.string.dashboard_metric_speed_title),
@@ -715,7 +438,7 @@ fun DashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ExpressiveMetricTile(
                         title = stringResource(R.string.dashboard_metric_thermal_title),
@@ -729,7 +452,7 @@ fun DashboardScreen(
                         ),
                         icon = if (health.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.DeviceThermostat,
                         containerColor = if (health.guardAllowed) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            MaterialTheme.colorScheme.surfaceContainerLowest
                         } else {
                             MaterialTheme.colorScheme.errorContainer
                         },
@@ -775,7 +498,7 @@ fun DashboardScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -824,37 +547,26 @@ fun DashboardScreen(
         }
 
         item {
-            val snippetTabs = listOf(
+            val snippetTabs = remember { listOf(
                 "Ollama CLI",
                 "cURL (/api/chat)",
                 "Python Ollama",
                 "OpenAI SDK",
                 "System One",
-            )
+            ) }
             val decisionSnippetModel = realModels.firstOrNull { it.isDecisionModel }?.id ?: "d1:3b"
-            val snippetCode = when (selectedSnippetIdx) {
-                0 -> ClientSnippetGenerator.ollamaCli(effectiveUrl, snippetModelId)
-                1 -> ClientSnippetGenerator.curlOllamaChat(effectiveUrl, snippetModelId, apiKeyForSnippet)
-                2 -> ClientSnippetGenerator.pythonOllama(effectiveUrl, snippetModelId, apiKeyForSnippet)
-                3 -> ClientSnippetGenerator.pythonOpenAi(effectiveUrl, snippetModelId, apiKeyForSnippet)
-                else -> ClientSnippetGenerator.curlSystemOne(effectiveUrl, decisionSnippetModel, apiKeyForSnippet)
+            val snippetCode = remember(selectedSnippetIdx, effectiveUrl, snippetModelId, apiKeyForSnippet, decisionSnippetModel) {
+                when (selectedSnippetIdx) {
+                    0 -> ClientSnippetGenerator.ollamaCli(effectiveUrl, snippetModelId)
+                    1 -> ClientSnippetGenerator.curlOllamaChat(effectiveUrl, snippetModelId, apiKeyForSnippet)
+                    2 -> ClientSnippetGenerator.pythonOllama(effectiveUrl, snippetModelId, apiKeyForSnippet)
+                    3 -> ClientSnippetGenerator.pythonOpenAi(effectiveUrl, snippetModelId, apiKeyForSnippet)
+                    else -> ClientSnippetGenerator.curlSystemOne(effectiveUrl, decisionSnippetModel, apiKeyForSnippet)
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    snippetTabs.forEachIndexed { idx, title ->
-                        FilterChip(
-                            selected = selectedSnippetIdx == idx,
-                            onClick = { selectedSnippetIdx = idx },
-                            label = { Text(title) },
-                        )
-                    }
-                }
+                PocketTabs(snippetTabs, selectedSnippetIdx, { selectedSnippetIdx = it }, minTabWidth = 132.dp)
                 CopyableSnippetCard(
                     title = snippetTabs[selectedSnippetIdx],
                     code = snippetCode,
@@ -867,17 +579,227 @@ fun DashboardScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MiniPill(label: String) {
+private fun ServerPanel(
+    server: ServerState,
+    baseUrl: String,
+    effectiveUrl: String,
+    endpoints: List<Pair<NetworkAddressEntry, String>>,
+    host: String,
+    capabilities: List<String>,
+    onEndpoint: (String?) -> Unit,
+    onToggle: () -> Unit,
+    onCopy: (String) -> Unit,
+    onQr: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val running = server is ServerState.Running
+    val starting = server is ServerState.Starting
+    val (background, foreground) = when (server) {
+        is ServerState.Error -> colors.error to colors.onError
+        is ServerState.Running -> colors.tertiary to colors.onTertiary
+        is ServerState.Starting -> colors.secondary to colors.onSecondary
+        is ServerState.Stopped -> colors.primary to colors.onPrimary
+    }
+    val panelColor by animateColorAsState(
+        background, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "server panel",
+    )
+    val title = when (server) {
+        is ServerState.Running -> R.string.dashboard_hero_running
+        is ServerState.Starting -> R.string.dashboard_hero_starting
+        is ServerState.Error -> R.string.dashboard_hero_error
+        is ServerState.Stopped -> R.string.dashboard_hero_stopped
+    }
     Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.28f),
+        color = panelColor,
+        contentColor = foreground,
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
+        Column(
+            modifier = Modifier
+                .drawBehind {
+                    // Static signal rings around the status glyph. No idle animation or bitmap.
+                    val center = Offset(size.width - 51.dp.toPx(), 51.dp.toPx())
+                    for (i in 0..5) {
+                        drawCircle(
+                            color = foreground.copy(alpha = 0.17f - 0.026f * i),
+                            radius = (39 + i * 12).dp.toPx(),
+                            center = center,
+                            style = Stroke(1.2.dp.toPx()),
+                        )
+                    }
+                }
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier.weight(1f).padding(start = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(title),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    Text(effectiveUrl, style = PocketMonoStyle)
+                }
+                Box(
+                    modifier = Modifier.size(66.dp)
+                        .background(
+                            foreground,
+                            if (running) MaterialShapes.Sunny.toShape() else MaterialShapes.Cookie9Sided.toShape(),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (starting) {
+                        ContainedLoadingIndicator(
+                            modifier = Modifier.size(46.dp),
+                            containerColor = foreground,
+                            indicatorColor = panelColor,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when (server) {
+                                is ServerState.Error -> Icons.Rounded.Warning
+                                is ServerState.Running -> Icons.Rounded.GraphicEq
+                                else -> Icons.Rounded.Bolt
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                            tint = panelColor,
+                        )
+                    }
+                }
+            }
+
+            if (server is ServerState.Error) {
+                Text(server.message, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (endpoints.isNotEmpty()) {
+                EndpointSelector(baseUrl, effectiveUrl, host, endpoints, onEndpoint, onCopy)
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (server is ServerState.Running) {
+                    ExpressiveStatusBadge(
+                        label = stringResource(R.string.dashboard_badge_live, server.port),
+                        isActive = true,
+                        activeColor = PocketColors.Emerald,
+                    )
+                }
+                capabilities.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .background(foreground.copy(alpha = 0.14f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Starting is cancellable and toggleServer() stops an in-flight bind.
+                val canStop = running || starting
+                Button(
+                    onClick = onToggle,
+                    modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                    shapes = ButtonDefaults.shapes(
+                        shape = RoundedCornerShape(28.dp, 9.dp, 9.dp, 28.dp),
+                        pressedShape = RoundedCornerShape(16.dp),
+                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = foreground, contentColor = background),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                ) {
+                    Icon(if (canStop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        stringResource(if (canStop) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                val buttonColors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = foreground.copy(alpha = 0.18f),
+                    contentColor = foreground,
+                )
+                FilledTonalIconButton(
+                    onClick = { onCopy(effectiveUrl) },
+                    modifier = Modifier.size(54.dp),
+                    shape = RoundedCornerShape(9.dp),
+                    colors = buttonColors,
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(21.dp))
+                }
+                FilledTonalIconButton(
+                    onClick = onQr,
+                    modifier = Modifier.size(54.dp),
+                    shape = RoundedCornerShape(9.dp, 28.dp, 28.dp, 9.dp),
+                    colors = buttonColors,
+                ) {
+                    Icon(Icons.Rounded.QrCode2, stringResource(R.string.cd_qr_code))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EndpointSelector(
+    baseUrl: String,
+    effectiveUrl: String,
+    host: String,
+    endpoints: List<Pair<NetworkAddressEntry, String>>,
+    onEndpoint: (String?) -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // A visible base address lets users return to LAN after selecting a VPN.
+        EndpointRow(stringResource(R.string.dashboard_endpoint_lan), baseUrl, effectiveUrl == baseUrl, { onEndpoint(null) }, onCopy)
+        endpoints.forEach { (entry, url) ->
+            val label = when (entry.kind) {
+                NetworkAddressKind.TAILSCALE -> stringResource(R.string.dashboard_endpoint_tailscale)
+                NetworkAddressKind.VPN_PRIVATE -> stringResource(R.string.dashboard_endpoint_vpn, entry.interfaceName)
+                NetworkAddressKind.LAN -> stringResource(R.string.dashboard_endpoint_lan)
+            }
+            EndpointRow(label, url, effectiveUrl == url, { onEndpoint(url) }, onCopy)
+        }
+        if (!NetworkAddressResolver.isWildcardHost(host)) {
+            Text(stringResource(R.string.dashboard_endpoint_bind_all_hint), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun EndpointRow(label: String, url: String, selected: Boolean, onSelect: () -> Unit, onCopy: (String) -> Unit) {
+    val foreground = LocalContentColor.current
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(foreground.copy(alpha = if (selected) 0.21f else 0.08f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).selectable(selected, onClick = onSelect)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(url, style = PocketMonoStyle)
+        }
+        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+        IconButton(onClick = { onCopy(url) }) {
+            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(18.dp))
+        }
     }
 }

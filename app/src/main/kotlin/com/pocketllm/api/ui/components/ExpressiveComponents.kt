@@ -2,14 +2,6 @@ package com.pocketllm.api.ui.components
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -62,51 +54,87 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketllm.api.R
 import com.pocketllm.api.system.QrMatrix
-import com.pocketllm.api.ui.theme.PocketMonoStyle
 import com.pocketllm.api.ui.theme.PocketMetricStyle
+import com.pocketllm.api.ui.theme.PocketMonoStyle
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.TabRowDefaults
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/**
- * PocketLLM's Material 3 Expressive (M3E) building blocks.
- *
- * These components assume they are rendered inside `PocketLlmTheme` from
- * `com.pocketllm.api.ui.theme`: they read [MaterialTheme] color roles, the 10→36 dp expressive
- * shape scale, the 2026 type scale and [PocketMonoStyle] for technical text. Where a richer
- * moment is warranted they also pull expressive M3E shapes (cookie / pill), motion primitives and
- * the loading / wavy-progress indicators from `androidx.compose.material3:1.5.0`.
- *
- * All composables are stateless (or own nothing beyond transient UI state such as the copy
- * confirmation), so screens can drive them directly from their ViewModel-backed state.
- */
+/** Large page titles share the same inset and reading order on all five destinations. */
+@Composable
+fun PocketPageHeader(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.semantics { heading() },
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
 
-// ---------------------------------------------------------------------------------------------
-// Status badge
-// ---------------------------------------------------------------------------------------------
+/** Scrolls to the selected segment, including when the user increases the system font. */
+@Composable
+fun PocketTabs(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    minTabWidth: Dp = 112.dp,
+) {
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val colors = MaterialTheme.colorScheme
+    TabRowWithContour(
+        tabs = tabs,
+        modifier = Modifier.clip(RoundedCornerShape(21.dp)),
+        selectedTabIndex = selectedIndex,
+        onTabSelected = onSelect,
+        minWidth = minTabWidth * scale,
+        height = 32.dp + 20.dp * scale,
+        cornerRadius = 16.dp,
+        itemSpacing = 2.dp,
+        colors = TabRowDefaults.tabRowColors(
+            backgroundColor = colors.surfaceContainerHighest,
+            contentColor = colors.onSurfaceVariant,
+            selectedBackgroundColor = colors.surfaceContainerLowest,
+            selectedContentColor = colors.primary,
+        ),
+    )
+}
 
-/**
- * A compact status pill that springs between an "off" chip and an "on" pill.
- *
- * When [isActive] flips, the container and content colors animate with a calm spring, the corner
- * radius morphs from a 29 % rounded chip to a 50 % pill with a light bouncy spring, and the leading
- * dot starts a soft breathing pulse. The content color is chosen from [activeColor]'s luminance so
- * any accent (cyan, emerald, error red…) stays legible on the badge.
- *
- * @param label short human-readable state, e.g. "Running", "Listening", "Idle".
- * @param isActive whether the state is live. Drives colors, shape and dot animation.
- * @param activeColor accent used when active; typically a brand accent or `colorScheme.primary`.
- */
+/** Animate status changes once. A steady live server should leave the display idle. */
 @Composable
 fun ExpressiveStatusBadge(
     label: String,
@@ -114,93 +142,38 @@ fun ExpressiveStatusBadge(
     activeColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val inactiveContainer = MaterialTheme.colorScheme.surfaceContainerHigh
-    val inactiveContent = MaterialTheme.colorScheme.onSurfaceVariant
-    val activeContent = if (activeColor.luminance() > 0.45f) Color(0xFF07101C) else Color.White
-
-    val containerColor by animateColorAsState(
-        targetValue = if (isActive) activeColor else inactiveContainer,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "badgeContainerColor",
+    val colors = MaterialTheme.colorScheme
+    val background by animateColorAsState(
+        if (isActive) activeColor else colors.surfaceContainerHigh,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "status",
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (isActive) activeContent else inactiveContent,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "badgeContentColor",
-    )
-    val outlineColor by animateColorAsState(
-        targetValue = if (isActive) activeColor else MaterialTheme.colorScheme.outlineVariant,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "badgeOutlineColor",
-    )
-
-    // Shape morph: 29 % (soft chip) → 50 % (full pill) with a light overshoot.
-    val shapeProgress by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "badgeShapeMorph",
-    )
-    val badgeShape = RoundedCornerShape(
-        percent = (29f + 21f * shapeProgress.coerceIn(0f, 1f)).roundToInt(),
-    )
-
-    // The breathing dot only ticks while the badge is live.
-    val dotAlpha = if (isActive) {
-        val transition = rememberInfiniteTransition(label = "badgePulse")
-        val pulse by transition.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "badgePulseAlpha",
-        )
-        pulse
-    } else {
-        0.55f
+    val foreground = when {
+        !isActive -> colors.onSurfaceVariant
+        activeColor.luminance() > 0.2f -> Color(0xFF081322)
+        else -> Color.White
     }
     val stateDesc = stringResource(if (isActive) R.string.state_active else R.string.state_inactive)
-
     Row(
         modifier = modifier
-            .clip(badgeShape)
-            .background(containerColor)
-            .border(BorderStroke(1.dp, outlineColor), badgeShape)
-            .semantics { stateDescription = stateDesc }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .background(background, CircleShape)
+            .semantics(mergeDescendants = true) { stateDescription = stateDesc }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(contentColor.copy(alpha = dotAlpha)),
-        )
+        Box(Modifier.size(7.dp).background(foreground, CircleShape))
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
+            label,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = contentColor,
+            color = foreground,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Metric tile
 // ---------------------------------------------------------------------------------------------
 
@@ -236,10 +209,9 @@ fun ExpressiveMetricTile(
 
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(8.dp),
         color = containerColor,
         contentColor = contentColor,
-        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.10f)),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -248,7 +220,7 @@ fun ExpressiveMetricTile(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(32.dp)
                         .clip(medallionShape)
                         .background(contentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
@@ -281,7 +253,7 @@ fun ExpressiveMetricTile(
                 autoSize = TextAutoSize.StepBased(
                     minFontSize = 11.sp,
                     maxFontSize = 22.sp,
-                    stepSize = 0.5.sp,
+                    stepSize = 1.sp,
                 ),
                 overflow = TextOverflow.Ellipsis,
             )
@@ -304,63 +276,36 @@ fun ExpressiveMetricTile(
 // Section header
 // ---------------------------------------------------------------------------------------------
 
-/**
- * Expressive section header with a primary-colored "pill" tick, a bold title, an optional
- * supporting subtitle and an arbitrary trailing slot (a TextButton, filter chip, count badge…).
- *
- * The subtitle is indented to align with the title text rather than with the accent tick, so the
- * two lines form a clean optical edge.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveSectionHeader(
     title: String,
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val tickShape = MaterialShapes.Pill.toShape()
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .width(5.dp)
-                        .height(21.dp)
-                        .clip(tickShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (subtitle != null) {
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 15.dp),
-                )
-            }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            trailing?.invoke()
         }
-        if (trailing != null) {
-            Spacer(modifier = Modifier.width(12.dp))
-            trailing()
+        if (subtitle != null) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // QR code canvas
 // ---------------------------------------------------------------------------------------------
 
@@ -561,9 +506,8 @@ fun CopyableSnippetCard(
     Surface(
         modifier = modifier,
         shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -585,7 +529,7 @@ fun CopyableSnippetCard(
                         onCopy(code)
                         copied = true
                     },
-                    shape = MaterialShapes.Pill.toShape(),
+                    shapes = ButtonDefaults.shapes(),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,

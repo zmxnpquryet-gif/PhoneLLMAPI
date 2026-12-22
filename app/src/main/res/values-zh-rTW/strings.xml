@@ -157,24 +157,24 @@
     <string name="catalog_desc_qwen3_embedding_06b">高精確度的 100 多種語言嵌入模型（Q8_0，32K 上下文），適用於多語言 RAG 流程。</string>
 
     <!-- Playground Screen -->
-    <string name="playground_title">裝置端 API 測試區</string>
+    <string name="playground_title">API 測試區</string>
     <string name="playground_mode_http">HTTP /api/chat 串流</string>
     <string name="playground_mode_direct">直接呼叫引擎</string>
     <string name="playground_diagnostic_label">API 測試模式（未安裝 GGUF）</string>
     <string name="playground_chip_thinking">思考模式</string>
     <string name="playground_chip_json">JSON 模式</string>
-    <string name="playground_chip_system">系統提示</string>
+    <string name="playground_chip_system">系統</string>
     <string name="playground_system_label">系統提示</string>
     <string name="playground_empty_title">測試您的本機 LLM API</string>
     <string name="playground_empty_desc">伺服器執行時，提示會直接透過 localhost /api/chat 的 NDJSON 串流。</string>
     <string name="playground_sample_1">請用一個段落簡短自我介紹。</string>
     <string name="playground_sample_2">回傳一份包含 3 個輕旅行點子的 JSON 清單。</string>
     <string name="playground_sample_3">總結在本機執行 llama.cpp 伺服器的 3 個優點。</string>
-    <string name="playground_input_hint">傳送提示到您的本機 LLM API…</string>
+    <string name="playground_input_hint">輸入提示詞…</string>
     <string name="playground_thinking_header">推理（思考模式）</string>
 
     <!-- Logs Screen -->
-    <string name="logs_title">即時 API 請求監控</string>
+    <string name="logs_title">API 請求記錄</string>
     <string name="logs_subtitle">進行中 %1$d · 佇列中 %2$d · 已拒絕 %3$d</string>
     <string name="logs_stat_total">請求數</string>
     <string name="logs_stat_tokens">Token 數</string>

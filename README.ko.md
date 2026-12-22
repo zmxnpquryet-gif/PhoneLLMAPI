@@ -31,7 +31,7 @@
 - **즉시 스모크 테스트** — 다운로드 없이 모든 엔드포인트를 시험하는 내장 진단 엔진.
 - **Doze에서 살아남기** — 포그라운드 서비스, 워치독 WakeLock, 저지연 Wi-Fi 락, mDNS, HTTP 포트 워치독, 배터리 최적화 예외.
 - **선택형 Shizuku Turbo** — Doze 화이트리스트, 로드 전 RAM 정리(`am kill-all`), 고정 성능 모드.
-- **Material 3 Expressive 1.5.0 UI** — 6개 언어, LAN/Tailscale QR 코드와 스니펫 복사, 가로 고정 대시보드 모드.
+- **Material 3 Expressive와 Miuix를 적용한 UI** — 6개 언어, LAN/Tailscale QR 코드와 스니펫 복사, 가로 고정 대시보드 모드.
 
 ---
 
@@ -39,6 +39,7 @@
 
 | 버전 | 핵심 |
 |---|---|
+| **v1.2.5** | Material 3 Expressive와 Miuix로 5개 탭 개편 · 넓은 화면에서 왼쪽 탐색 메뉴 지원 · 탭 이동 시 입력 초안과 스크롤 위치 유지 · 테스트 채팅과 모델 다운로드 중 화면 갱신 횟수 감소 |
 | **v1.2.4** | HTTP **포트 워치독**(5초 상태 점검 · 15초 TCP 프로브 · 15초 쿨다운 · 로드된 모델 유지한 채 재바인딩) · 엄격한 모델 ID 해석(접두사/패밀리 폴백 제거, 없으면 404) · Vulkan 64 → 32 → 16 → 8 → CPU 점진 오프로드(`GPU ALL` / `GPU 32L` / `CPU` 표시) · Ktor 유휴 타임아웃 3,600초 |
 | **v1.2.3** | System One 요청도 대시보드·요청 로그·알림에 실제 tok/s 표시(질문 수 ÷ 추론 시간) |
 | **v1.2.2** | 태블릿·폴더블용 가로 대시보드 레이아웃(상단 한 줄 모델+지표, 아래 전체 너비 로그) |
@@ -96,7 +97,7 @@ System One은 `choice`, `score`, `noul`(보정된 예/아니오 확률) 질문�
 |---|---|
 | Ollama | `think`: `true`/`false`, `"low"`/`"medium"`/`"high"`/`"max"`/`"off"`, 또는 정수 토큰 예산 · `options.thinking_budget` |
 | OpenAI | `reasoning_effort`, `enable_thinking`, `think`, `thinking_budget` |
-| 앱 | Settings의 기본 Thinking 스위치·강도 칩·슬라이더·직접 입력, Playground 강도 칩 |
+| 앱 | Settings의 기본 Thinking 스위치·강도 칩·슬라이더·직접 입력, 테스트 탭 강도 칩 |
 
 토큰 예산은 네이티브 디코드 루프에서 강제됩니다. Thinking을 끄면 빈 `<think>​</think>` 블록(Gemma 4 `<|channel>thought` 포함)을 프리필해 추론을 건너뜁니다. 모델이 `num_predict` 안에 thinking을 닫지 못하면 `num_predict` 또는 `thinking_budget`을 늘리세요.
 
@@ -130,7 +131,10 @@ Shizuku 없이도 100% 정상 동작하며, Shizuku가 준비된 상태에서 �
 
 - **Material 3 Expressive 1.5.0**: `MaterialExpressiveTheme`, `MotionScheme.expressive()`, `ShortNavigationBar`, `MaterialShapes`, `ContainedLoadingIndicator`, `LinearWavyProgressIndicator`.
 - Android 12+ **Dynamic Color**, 기본 대체 팔레트는 Electric Cyan & Ultraviolet.
-- 5개 탭: **Dashboard**(시작/중지, LAN/Tailscale QR, 스니펫, 텔레메트리, 배터리 예외) · **Models**(GGUF 허브) · **Playground**(앱 내 테스트 채팅) · **Logs**(실시간 HTTP 로그) · **Settings**(네트워크/API/보안, GPU, 컨텍스트, Thinking, 튜닝, WakeLock, Shizuku).
+- **대시보드**에서 서버를 제어하고 연결 주소와 상태를 확인합니다. **모델**에서 GGUF 파일을 관리하고 **테스트**에서 채팅을 실행합니다. **로그**에서 HTTP 요청을 확인하고 **설정**에서 서버와 추론 옵션을 조정합니다.
+- 화면 너비가 700dp 이상이면 탐색 메뉴가 왼쪽으로 이동합니다. 탭을 옮겨도 목록 위치와 작성 중인 테스트 메시지가 유지됩니다.
+- 설정 스위치, 드롭다운 표시와 필터에 **Miuix 0.9.4**를 적용했습니다. 숫자 입력은 체크 버튼이나 키보드 완료를 누르면 적용됩니다. 슬라이더는 손을 뗄 때 적용됩니다.
+- 테스트 채팅은 첫 토큰을 바로 표시한 뒤 빠르게 들어오는 응답을 50ms 단위로 모아 표시합니다. 다운로드 중에는 약 100ms 간격으로 진행률을 갱신합니다. 외부 API의 응답 주기는 그대로입니다.
 - **가로 고정 대시보드 모드** — 모델·시스템 지표·실시간 로그만 남긴 모니터 뷰. 시스템 바 숨김, 화면 켜짐 유지, 종료 버튼·뒤로 가기 복귀. 폰은 2열, 태블릿·폴더블(약 760 dp × 520 dp 이상)은 상단 한 줄 모델+지표와 전체 너비 로그.
 - **6개 언어**: English, 한국어, 日本語, 简体中文, 繁體中文, Español — Android 13+ 앱별 언어 설정, Android 8–12는 앱 내 언어 선택.
 - 적응형·모노크롬 런처 아이콘, 전용 상태 알림 아이콘.
@@ -159,17 +163,17 @@ Shizuku 없이도 100% 정상 동작하며, Shizuku가 준비된 상태에서 �
 
 ### 1. 설치
 
-[**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest)에서 최신 APK를 받습니다 — **v1.2.4** 기준 `PhoneLLMAPI-v1.2.4-arm64-release.apk`.
+처음 설치하거나 기존 정식 서명 버전을 업데이트하려면 [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest)에서 `PhoneLLMAPI-v1.2.5-arm64-release.apk`를 받으세요. 휴대폰에서 파일을 열거나 ADB로 설치할 수 있습니다.
 
 ```bash
-adb install -r PhoneLLMAPI-v1.2.4-arm64-release.apk
+adb install -r PhoneLLMAPI-v1.2.5-arm64-release.apk
 ```
 
-> **서명 안내:** 릴리스 APK는 릴리스 키(`CN=PhoneLLMAPI`), v1.1.1 이하 및 `legacy-upgrade` APK는 debug 키로 서명됩니다. 기존 debug 서명 앱의 데이터를 유지한 채 올리려면 `PhoneLLMAPI-v1.2.4-arm64-legacy-upgrade.apk`를, 릴리스 키로 새로 시작하려면 기존 앱을 삭제한 뒤 `...-arm64-release.apk`를 설치하세요(앱 데이터·모델 삭제).
+> **v1.1.1 이하 또는 기존 legacy 버전을 사용 중이라면** 같은 디버그 키로 서명된 `PhoneLLMAPI-v1.2.5-arm64-legacy-upgrade.apk`를 설치하세요. Android는 서명이 같아야 업데이트할 수 있습니다. 앱을 삭제하면 앱 데이터와 다운로드한 모델도 지워집니다.
 
 ### 2. 서버 시작
 
-**PhoneLLMAPI** → **Dashboard** → **Start API Server**. 기본 바인드는 `0.0.0.0:11434`이며, 대시보드에 LAN/Tailscale/VPN URL, QR 코드, 현재 모델, 실시간 지표가 표시됩니다.
+**PhoneLLMAPI** → **대시보드** → **API 서버 시작**. 기본 바인드는 `0.0.0.0:11434`이며, 대시보드에 LAN/Tailscale/VPN URL, QR 코드, 현재 모델, 실시간 지표가 표시됩니다.
 
 ### 3. PC에서 스모크 테스트
 
@@ -329,7 +333,7 @@ git clone --recurse-submodules https://github.com/zmxnpquryet-gif/PhoneLLMAPI.gi
 cd PhoneLLMAPI
 
 # 단위·Ktor 통합 테스트
-./gradlew :core-protocol:test :core-engine:test :core-server:test
+./gradlew :app:testDebugUnitTest :core-protocol:test :core-engine:test :core-server:test
 
 # ARM64 R8 릴리스 APK
 ./gradlew :app:assembleRelease
@@ -352,7 +356,7 @@ cd PhoneLLMAPI
 | 레이어 | 선택 |
 |---|---|
 | 언어 | Kotlin 2.4.21, Java/Kotlin 타깃 21 |
-| UI | Jetpack Compose(BOM 2026.12.00), Material 3 `1.5.0`(Expressive), `graphics-shapes` 1.1.0 |
+| UI | Jetpack Compose(BOM 2026.12.00), Material 3 `1.5.0`(Expressive), Miuix `0.9.4`, `graphics-shapes` 1.1.0 |
 | HTTP 서버 | Ktor `3.6.3` — CIO, ContentNegotiation, CORS, StatusPages |
 | 직렬화·동시성 | kotlinx.serialization `1.13.0`, kotlinx.coroutines `1.11.0` |
 | 네트워킹 | OkHttp `5.5.1`, ZXing `3.5.4`(QR) |
@@ -360,7 +364,7 @@ cd PhoneLLMAPI
 | 네이티브 코어 | `ggml-org/llama.cpp` master 서브모듈(1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | 빌드 | Gradle 9.3.1, AGP 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| 앱 버전 | `1.2.4` (versionCode 10) |
+| 앱 버전 | `1.2.5` (versionCode 11) |
 
 ---
 

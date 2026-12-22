@@ -157,24 +157,24 @@
     <string name="catalog_desc_qwen3_embedding_06b">高精度 100+ 语言嵌入模型（Q8_0，32K 上下文），适合多语言 RAG 流水线。</string>
 
     <!-- Playground Screen -->
-    <string name="playground_title">端侧 API 试验场</string>
+    <string name="playground_title">API 试验场</string>
     <string name="playground_mode_http">HTTP /api/chat 流式</string>
     <string name="playground_mode_direct">直接调用引擎</string>
     <string name="playground_diagnostic_label">API 测试模式（未安装 GGUF）</string>
     <string name="playground_chip_thinking">思考</string>
     <string name="playground_chip_json">JSON 模式</string>
-    <string name="playground_chip_system">系统提示词</string>
+    <string name="playground_chip_system">系统</string>
     <string name="playground_system_label">系统提示词</string>
     <string name="playground_empty_title">测试本地 LLM API</string>
     <string name="playground_empty_desc">服务运行时，提示词会通过本地 /api/chat NDJSON 直接流式输出。</string>
     <string name="playground_sample_1">用一段话简要介绍一下你自己。</string>
     <string name="playground_sample_2">以 JSON 列表返回 3 个简短的一日游点子。</string>
     <string name="playground_sample_3">总结在本地运行 llama.cpp 服务的 3 个好处。</string>
-    <string name="playground_input_hint">向本地 LLM API 发送提示词…</string>
+    <string name="playground_input_hint">输入提示词…</string>
     <string name="playground_thinking_header">推理过程（思考）</string>
 
     <!-- Logs Screen -->
-    <string name="logs_title">实时 API 请求监控</string>
+    <string name="logs_title">API 请求记录</string>
     <string name="logs_subtitle">进行中 %1$d · 排队 %2$d · 已拒绝 %3$d</string>
     <string name="logs_stat_total">请求数</string>
     <string name="logs_stat_tokens">Token 数</string>
