@@ -510,6 +510,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Appearance is local to the UI and needs no server or health monitor updates. */
+    fun updateAppearance(transform: (AppSettings) -> AppSettings) {
+        container.settingsRepository.update(transform)
+    }
+
     /**
      * Persists the selected app language [tag] (`""` follows the system language).
      */

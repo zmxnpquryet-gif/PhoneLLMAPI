@@ -285,10 +285,15 @@
     <string name="settings_rpm_unlimited">Unlimited</string>
     <string name="settings_queue_title">Max Request Queue</string>
 
-    <string name="settings_appearance_title">Appearance</string>
-    <string name="settings_appearance_subtitle">Material 3 Expressive motion and Android 12+ Dynamic Color</string>
-    <string name="settings_dynamic_color_title">Dynamic Color (Wallpaper Theme)</string>
-    <string name="settings_dynamic_color_subtitle">Turn off to use the PhoneLLMAPI Electric Cyan &amp; Ultraviolet palette</string>
+    <string name="settings_appearance_title">Theme</string>
+    <string name="settings_appearance_subtitle">You can choose a separate style for Settings.</string>
+    <string name="settings_app_style">App theme</string>
+    <string name="settings_screen_style">Settings screen</string>
+    <string name="settings_style_follow_app">Use app theme</string>
+    <string name="style_material" translatable="false">Material</string>
+    <string name="style_miuix" translatable="false">Miuix</string>
+    <string name="settings_dynamic_color_title">Dynamic color</string>
+    <string name="settings_dynamic_color_subtitle">Use wallpaper colors on Android 12 and later.</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">Normal</string>

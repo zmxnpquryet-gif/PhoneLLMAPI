@@ -52,6 +52,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -90,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketllm.api.R
 import com.pocketllm.api.data.AppSettings
+import com.pocketllm.api.data.UiStyle
 import com.pocketllm.api.engine.KvCacheType
 import com.pocketllm.api.engine.OptimizationProfile
 import com.pocketllm.api.shizuku.ShizukuAvailability
@@ -100,10 +104,11 @@ import com.pocketllm.api.ui.components.AmKillAllConfirmDialog
 import com.pocketllm.api.ui.components.AmKillAllWarningBanner
 import com.pocketllm.api.ui.components.ExpressiveStatusBadge
 import com.pocketllm.api.ui.components.PocketPageHeader
+import com.pocketllm.api.ui.theme.LocalUiStyle
 import com.pocketllm.api.ui.theme.PocketColors
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
-import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import kotlin.math.roundToInt
 
 @Composable
@@ -112,6 +117,7 @@ fun SettingsScreen(
     selectedLanguageTag: String,
     onSelectLanguage: (String) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onUpdateAppearance: ((AppSettings) -> AppSettings) -> Unit,
     onApplyPreset: (OptimizationProfile) -> Unit,
     onRegenerateKey: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
@@ -138,13 +144,44 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (LocalUiStyle.current == UiStyle.MIUIX) 0.dp else 4.dp),
     ) {
         item(key = "header") {
             PocketPageHeader(
                 title = stringResource(R.string.tab_settings),
                 trailing = { LanguageMenu(selectedLanguageTag, onSelectLanguage) },
             )
+        }
+
+        item(key = "appearance") {
+            SettingsCard(
+                icon = Icons.Rounded.Palette,
+                title = stringResource(R.string.settings_appearance_title),
+                subtitle = stringResource(R.string.settings_appearance_subtitle),
+            ) {
+                val styles = listOf(
+                    UiStyle.MATERIAL to stringResource(R.string.style_material),
+                    UiStyle.MIUIX to stringResource(R.string.style_miuix),
+                )
+                StyleSelector(
+                    title = stringResource(R.string.settings_app_style),
+                    options = styles,
+                    selected = s.appStyle,
+                    onSelect = { style -> onUpdateAppearance { it.copy(appStyle = style) } },
+                )
+                StyleSelector(
+                    title = stringResource(R.string.settings_screen_style),
+                    options = listOf(null to stringResource(R.string.settings_style_follow_app)) + styles,
+                    selected = s.settingsStyle,
+                    onSelect = { style -> onUpdateAppearance { it.copy(settingsStyle = style) } },
+                )
+                ToggleRow(
+                    title = stringResource(R.string.settings_dynamic_color_title),
+                    subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
+                    checked = s.useDynamicColor,
+                    onCheckedChange = { v -> onUpdateAppearance { it.copy(useDynamicColor = v) } },
+                )
+            }
         }
 
         item(key = "presets") {
@@ -633,21 +670,22 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
 
-        item(key = "appearance") {
-            SettingsCard(
-                icon = Icons.Rounded.Palette,
-                title = stringResource(R.string.settings_appearance_title),
-                subtitle = stringResource(R.string.settings_appearance_subtitle),
-            ) {
-                ToggleRow(
-                    title = stringResource(R.string.settings_dynamic_color_title),
-                    subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
-                    checked = s.useDynamicColor,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(useDynamicColor = v) } },
-                )
-            }
-        }
+@Composable
+private fun <T> StyleSelector(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    val width = LocalWindowInfo.current.containerDpSize.width
+    val fontScale = LocalDensity.current.fontScale
+    if (width < 72.dp + 86.dp * options.size * fontScale) {
+        ChoiceRow(title, options, selected, onSelect)
+    } else {
+        SegmentedChoices(title, options, selected) { if (it != selected) onSelect(it) }
     }
 }
 
@@ -659,48 +697,77 @@ private fun SettingsCard(
     connected: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    SettingsGroup(start = true, connected = connected) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp))
-                    .padding(9.dp)
-                    .size(22.dp),
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    if (miuix) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
             )
-            Column {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { heading() },
+        }
+    }
+    SettingsGroup(start = true, connected = connected) {
+        if (miuix) {
+            SettingDescription(subtitle)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp))
+                        .padding(9.dp)
+                        .size(22.dp),
                 )
-                SettingDescription(subtitle)
+                Column {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    SettingDescription(subtitle)
+                }
             }
         }
         content()
     }
 }
 
-// A section can span several lazy items. The small inner corners keep related controls together.
+// A section spans several lazy items. Miuix joins them with dividers, Material uses narrow gaps.
 @Composable
 private fun SettingsGroup(
     start: Boolean = false,
     connected: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val top = if (start) 26.dp else 6.dp
-    val bottom = if (connected) 6.dp else 26.dp
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    val outer = if (miuix) 20.dp else 26.dp
+    val inner = if (miuix) 0.dp else 6.dp
+    val top = if (start) outer else inner
+    val bottom = if (connected) inner else outer
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = if (start) 12.dp else 0.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = if (start && !miuix) 12.dp else 0.dp),
         shape = RoundedCornerShape(top, top, bottom, bottom),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = if (miuix && !start) 0.dp else 16.dp,
+                bottom = 16.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (miuix && !start) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
             content()
         }
     }
@@ -727,8 +794,12 @@ private fun ToggleRow(
             Text(title, style = MaterialTheme.typography.titleSmall)
             SettingDescription(subtitle)
         }
-        // Retain Miuix thumb dragging and touch feedback. TalkBack operates the whole row.
-        Switch(checked, onCheckedChange, modifier = Modifier.clearAndSetSemantics {})
+        if (LocalUiStyle.current == UiStyle.MIUIX) {
+            // Preserve thumb dragging while TalkBack operates the whole row.
+            MiuixSwitch(checked, onCheckedChange, modifier = Modifier.clearAndSetSemantics {})
+        } else {
+            Switch(checked = checked, onCheckedChange = null)
+        }
     }
 }
 
@@ -755,7 +826,12 @@ private fun LanguageMenu(selectedTag: String, onSelect: (String) -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text(selected.second, style = MaterialTheme.typography.labelMedium)
             }
-            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+            if (LocalUiStyle.current == UiStyle.MIUIX) {
+                Spacer(Modifier.width(6.dp))
+                DropdownArrowEndAction(actionColor = MaterialTheme.colorScheme.onSecondaryContainer)
+            } else {
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -768,13 +844,15 @@ private fun <T> ChoiceRow(
     onSelect: (T) -> Unit,
 ) {
     SelectionMenu(options, selected, onSelect) { open ->
+        val miuix = LocalUiStyle.current == UiStyle.MIUIX
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .background(if (miuix) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow)
                 .clickable(role = Role.DropdownList, onClick = open)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = if (miuix) 0.dp else 14.dp, vertical = if (miuix) 4.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -786,7 +864,11 @@ private fun <T> ChoiceRow(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            DropdownArrowEndAction(actionColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (miuix) {
+                DropdownArrowEndAction(actionColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Icon(Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -840,6 +922,7 @@ private fun <T> SelectionMenu(
 private fun PresetSelector(selected: OptimizationProfile, onSelect: (OptimizationProfile) -> Unit) {
     val width = LocalWindowInfo.current.containerDpSize.width
     val fontScale = LocalDensity.current.fontScale
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
     FlowRow(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         maxItemsInEachRow = when {
@@ -859,17 +942,26 @@ private fun PresetSelector(selected: OptimizationProfile, onSelect: (Optimizatio
             }
             val chosen = profile == selected
             val radius by animateDpAsState(
-                targetValue = if (chosen) 26.dp else 14.dp,
+                targetValue = if (chosen && !miuix) 26.dp else 14.dp,
                 animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                 label = "presetCorner",
             )
             val colors = MaterialTheme.colorScheme
-            val foreground = if (chosen) colors.onPrimary else colors.onSurface
+            val foreground = when {
+                !chosen -> colors.onSurface
+                miuix -> colors.onPrimaryContainer
+                else -> colors.onPrimary
+            }
+            val background = when {
+                !chosen -> colors.surfaceContainer
+                miuix -> colors.primaryContainer
+                else -> colors.primary
+            }
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(radius))
-                    .background(if (chosen) colors.primary else colors.surfaceContainer)
+                    .background(background)
                     .selectable(chosen, role = Role.RadioButton, onClick = { onSelect(profile) })
                     .heightIn(min = 52.dp)
                     .padding(8.dp),
@@ -891,21 +983,24 @@ private val QueueSizes = listOf(4 to "4", 8 to "8", 16 to "16")
 private val Ports = listOf(11434 to "11434", 8080 to "8080")
 
 @Composable
-private fun SegmentedChoices(
+private fun <T> SegmentedChoices(
     title: String?,
-    options: List<Pair<Int, String>>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (title != null) Text(title, style = MaterialTheme.typography.titleSmall)
         val colors = MaterialTheme.colorScheme
+        val miuix = LocalUiStyle.current == UiStyle.MIUIX
+        val activeBackground = if (miuix) colors.surfaceContainerLowest else colors.primary
+        val activeLabel = if (miuix) colors.primary else colors.onPrimary
         val compact = LocalWindowInfo.current.containerDpSize.width < 370.dp || LocalDensity.current.fontScale > 1.25f
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .selectableGroup()
-                .background(colors.surfaceContainer, RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainer, if (miuix) RoundedCornerShape(16.dp) else RoundedCornerShape(28.dp))
                 .padding(4.dp),
             maxItemsInEachRow = if (compact) 3 else options.size,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -917,8 +1012,8 @@ private fun SegmentedChoices(
                     modifier = Modifier
                         .weight(1f)
                         .widthIn(min = 48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (chosen) colors.primary else colors.surfaceContainer)
+                        .clip(if (miuix) RoundedCornerShape(12.dp) else CircleShape)
+                        .background(if (chosen) activeBackground else colors.surfaceContainer)
                         .selectable(chosen, role = Role.RadioButton, onClick = { onSelect(value) })
                         .heightIn(min = 48.dp)
                         .padding(4.dp),
@@ -928,7 +1023,7 @@ private fun SegmentedChoices(
                         label,
                         style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.Center,
-                        color = if (chosen) colors.onPrimary else colors.onSurfaceVariant,
+                        color = if (chosen) activeLabel else colors.onSurfaceVariant,
                     )
                 }
             }

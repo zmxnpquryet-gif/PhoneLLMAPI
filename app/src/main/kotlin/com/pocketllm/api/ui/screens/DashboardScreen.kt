@@ -55,6 +55,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -80,12 +81,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pocketllm.api.R
+import com.pocketllm.api.data.UiStyle
 import com.pocketllm.api.server.ServerState
 import com.pocketllm.api.shizuku.ShizukuAvailability
 import com.pocketllm.api.system.ClientSnippetGenerator
@@ -104,10 +111,15 @@ import com.pocketllm.api.ui.components.ExpressiveStatusBadge
 import com.pocketllm.api.ui.components.PocketPageHeader
 import com.pocketllm.api.ui.components.PocketTabs
 import com.pocketllm.api.ui.components.QrCodeCanvas
+import com.pocketllm.api.ui.theme.LocalUiStyle
 import com.pocketllm.api.ui.theme.PocketColors
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Button as MiuixButton
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -125,6 +137,7 @@ fun DashboardScreen(
     onClearKv: () -> Unit,
     onEnterDashboardMode: () -> Unit = {},
 ) {
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
     var showQrDialog by remember { mutableStateOf(false) }
     var showReclaimConfirm by remember { mutableStateOf(false) }
     var selectedSnippetIdx by rememberSaveable { mutableIntStateOf(0) }
@@ -222,9 +235,10 @@ fun DashboardScreen(
             ) {
                 FilledTonalIconButton(
                     onClick = onEnterDashboardMode,
+                    shape = if (miuix) MaterialTheme.shapes.small else CircleShape,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = if (miuix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     ),
                 ) {
                     Icon(Icons.Rounded.Monitor, stringResource(R.string.cd_dashboard_mode), Modifier.size(20.dp))
@@ -324,13 +338,25 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            if (miuix) {
+                                MiuixLinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
+                            } else {
+                                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
                         }
                     }
                     if (realModels.isEmpty()) {
                         FilledTonalButton(
                             onClick = onOpenModelsTab,
-                            shapes = ButtonDefaults.shapes(),
+                            shapes = if (miuix) {
+                                ButtonDefaults.shapes(shape = MaterialTheme.shapes.small)
+                            } else ButtonDefaults.shapes(),
+                            colors = if (miuix) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                )
+                            } else ButtonDefaults.filledTonalButtonColors(),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -340,10 +366,20 @@ fun DashboardScreen(
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(realModels, key = { it.id }) { model ->
+                                val selected = model.id == selectedRealModelId
                                 FilterChip(
-                                    selected = model.id == selectedRealModelId,
+                                    selected = selected,
                                     onClick = { onSelectModel(model.id) },
                                     label = { Text(model.id) },
+                                    shape = if (miuix) MaterialTheme.shapes.small else FilterChipDefaults.shape,
+                                    border = if (miuix) null else FilterChipDefaults.filterChipBorder(true, selected),
+                                    colors = if (miuix) {
+                                        FilterChipDefaults.filterChipColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else FilterChipDefaults.filterChipColors(),
                                 )
                             }
                         }
@@ -593,165 +629,236 @@ private fun ServerPanel(
     onCopy: (String) -> Unit,
     onQr: () -> Unit,
 ) {
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
     val colors = MaterialTheme.colorScheme
     val running = server is ServerState.Running
     val starting = server is ServerState.Starting
-    val (background, foreground) = when (server) {
-        is ServerState.Error -> colors.error to colors.onError
-        is ServerState.Running -> colors.tertiary to colors.onTertiary
-        is ServerState.Starting -> colors.secondary to colors.onSecondary
-        is ServerState.Stopped -> colors.primary to colors.onPrimary
-    }
-    val panelColor by animateColorAsState(
-        background, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "server panel",
+    // Starting is cancellable and toggleServer() stops an in-flight bind.
+    val canStop = running || starting
+    val toggleLabel = stringResource(if (canStop) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server)
+    val title = stringResource(
+        when (server) {
+            is ServerState.Running -> R.string.dashboard_hero_running
+            is ServerState.Starting -> R.string.dashboard_hero_starting
+            is ServerState.Error -> R.string.dashboard_hero_error
+            is ServerState.Stopped -> R.string.dashboard_hero_stopped
+        },
     )
-    val title = when (server) {
-        is ServerState.Running -> R.string.dashboard_hero_running
-        is ServerState.Starting -> R.string.dashboard_hero_starting
-        is ServerState.Error -> R.string.dashboard_hero_error
-        is ServerState.Stopped -> R.string.dashboard_hero_stopped
+    val glyph = when (server) {
+        is ServerState.Error -> Icons.Rounded.Warning
+        is ServerState.Running -> Icons.Rounded.GraphicEq
+        else -> Icons.Rounded.Bolt
+    }
+    val (background, foreground) = when {
+        miuix -> colors.surfaceContainerLowest to colors.onSurface
+        server is ServerState.Error -> colors.error to colors.onError
+        running -> colors.tertiary to colors.onTertiary
+        starting -> colors.secondary to colors.onSecondary
+        else -> colors.primary to colors.onPrimary
+    }
+    val panelColor = if (miuix) background else animateColorAsState(
+        background, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "server panel",
+    ).value
+    val decoration = if (miuix) Modifier else Modifier.drawBehind {
+        // Static signal rings around the status glyph. No idle animation or bitmap.
+        val center = Offset(size.width - 51.dp.toPx(), 51.dp.toPx())
+        for (i in 0..5) {
+            drawCircle(
+                color = foreground.copy(alpha = 0.17f - 0.026f * i),
+                radius = (39 + i * 12).dp.toPx(),
+                center = center,
+                style = Stroke(1.2.dp.toPx()),
+            )
+        }
     }
     Surface(
         color = panelColor,
         contentColor = foreground,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = if (miuix) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier
-                .drawBehind {
-                    // Static signal rings around the status glyph. No idle animation or bitmap.
-                    val center = Offset(size.width - 51.dp.toPx(), 51.dp.toPx())
-                    for (i in 0..5) {
-                        drawCircle(
-                            color = foreground.copy(alpha = 0.17f - 0.026f * i),
-                            radius = (39 + i * 12).dp.toPx(),
-                            center = center,
-                            style = Stroke(1.2.dp.toPx()),
-                        )
-                    }
-                }
-                .padding(18.dp),
+            modifier = decoration.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    Modifier.weight(1f).padding(start = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            if (miuix) {
+                MiuixServerHeading(server, title, glyph, capabilities)
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        stringResource(title),
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Text(effectiveUrl, style = PocketMonoStyle)
-                }
-                Box(
-                    modifier = Modifier.size(66.dp)
-                        .background(
-                            foreground,
-                            if (running) MaterialShapes.Sunny.toShape() else MaterialShapes.Cookie9Sided.toShape(),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (starting) {
-                        ContainedLoadingIndicator(
-                            modifier = Modifier.size(46.dp),
-                            containerColor = foreground,
-                            indicatorColor = panelColor,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = when (server) {
-                                is ServerState.Error -> Icons.Rounded.Warning
-                                is ServerState.Running -> Icons.Rounded.GraphicEq
-                                else -> Icons.Rounded.Bolt
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(32.dp),
-                            tint = panelColor,
-                        )
+                    Column(
+                        Modifier.weight(1f).padding(start = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(title, style = MaterialTheme.typography.headlineSmall)
+                        Text(effectiveUrl, style = PocketMonoStyle)
+                    }
+                    Box(
+                        modifier = Modifier.size(66.dp)
+                            .background(
+                                foreground,
+                                if (running) MaterialShapes.Sunny.toShape() else MaterialShapes.Cookie9Sided.toShape(),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (starting) {
+                            ContainedLoadingIndicator(
+                                modifier = Modifier.size(46.dp),
+                                containerColor = foreground,
+                                indicatorColor = panelColor,
+                            )
+                        } else {
+                            Icon(glyph, contentDescription = null, modifier = Modifier.size(32.dp), tint = panelColor)
+                        }
                     }
                 }
             }
-
             if (server is ServerState.Error) {
-                Text(server.message, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    server.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (miuix) colors.error else foreground,
+                )
             }
             if (endpoints.isNotEmpty()) {
                 EndpointSelector(baseUrl, effectiveUrl, host, endpoints, onEndpoint, onCopy)
             }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (server is ServerState.Running) {
-                    ExpressiveStatusBadge(
-                        label = stringResource(R.string.dashboard_badge_live, server.port),
-                        isActive = true,
-                        activeColor = PocketColors.Emerald,
-                    )
-                }
-                capabilities.forEach { label ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier
-                            .background(foreground.copy(alpha = 0.14f), CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Starting is cancellable and toggleServer() stops an in-flight bind.
-                val canStop = running || starting
-                Button(
-                    onClick = onToggle,
-                    modifier = Modifier.weight(1f).heightIn(min = 54.dp),
-                    shapes = ButtonDefaults.shapes(
-                        shape = RoundedCornerShape(28.dp, 9.dp, 9.dp, 28.dp),
-                        pressedShape = RoundedCornerShape(16.dp),
-                    ),
-                    colors = ButtonDefaults.buttonColors(containerColor = foreground, contentColor = background),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            if (miuix) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(colors.surfaceContainer, MaterialTheme.shapes.small)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(if (canStop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
-                    Spacer(Modifier.width(4.dp))
+                    Text(effectiveUrl, style = PocketMonoStyle, modifier = Modifier.weight(1f))
+                    ServerAddressActions(onCopy = { onCopy(effectiveUrl) }, onQr = onQr)
+                }
+                val buttonColor = if (canStop) colors.error else colors.primary
+                val textColor = if (canStop) colors.onError else colors.onPrimary
+                MiuixButton(
+                    onClick = onToggle,
+                    modifier = Modifier.fillMaxWidth(),
+                    minHeight = 52.dp,
+                    cornerRadius = 16.dp,
+                    colors = MiuixButtonDefaults.buttonColors(color = buttonColor, contentColor = textColor),
+                ) {
                     Text(
-                        stringResource(if (canStop) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        toggleLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = textColor,
                         textAlign = TextAlign.Center,
                     )
                 }
-                val buttonColors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = foreground.copy(alpha = 0.18f),
-                    contentColor = foreground,
-                )
-                FilledTonalIconButton(
-                    onClick = { onCopy(effectiveUrl) },
-                    modifier = Modifier.size(54.dp),
-                    shape = RoundedCornerShape(9.dp),
-                    colors = buttonColors,
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(21.dp))
+                    if (server is ServerState.Running) {
+                        ExpressiveStatusBadge(
+                            label = stringResource(R.string.dashboard_badge_live, server.port),
+                            isActive = true,
+                            activeColor = PocketColors.Emerald,
+                        )
+                    }
+                    capabilities.forEach { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .background(foreground.copy(alpha = 0.14f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
                 }
-                FilledTonalIconButton(
-                    onClick = onQr,
-                    modifier = Modifier.size(54.dp),
-                    shape = RoundedCornerShape(9.dp, 28.dp, 28.dp, 9.dp),
-                    colors = buttonColors,
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.QrCode2, stringResource(R.string.cd_qr_code))
+                    Button(
+                        onClick = onToggle,
+                        modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                        shapes = ButtonDefaults.shapes(
+                            shape = RoundedCornerShape(28.dp, 9.dp, 9.dp, 28.dp),
+                            pressedShape = RoundedCornerShape(16.dp),
+                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = foreground, contentColor = background),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Icon(if (canStop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(toggleLabel, style = MaterialTheme.typography.labelLargeEmphasized, textAlign = TextAlign.Center)
+                    }
+                    ServerAddressActions(onCopy = { onCopy(effectiveUrl) }, onQr = onQr)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MiuixServerHeading(server: ServerState, title: String, glyph: ImageVector, capabilities: List<String>) {
+    val colors = MaterialTheme.colorScheme
+    val iconBackground = if (server is ServerState.Error) colors.errorContainer else colors.primaryContainer
+    val iconColor = if (server is ServerState.Error) colors.onErrorContainer else colors.onPrimaryContainer
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(52.dp).background(iconBackground, RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (server is ServerState.Starting) {
+                InfiniteProgressIndicator(color = iconColor, size = 26.dp)
+            } else {
+                Icon(glyph, contentDescription = null, modifier = Modifier.size(28.dp), tint = iconColor)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            val live = if (server is ServerState.Running) stringResource(R.string.dashboard_badge_live, server.port) else null
+            val summary = remember(capabilities, live) {
+                capabilities.joinToString(" · ", prefix = if (live != null) "$live · " else "")
+            }
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ServerAddressActions(onCopy: () -> Unit, onQr: () -> Unit) {
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    val foreground = LocalContentColor.current
+    val size = if (miuix) 48.dp else 54.dp
+    val buttonColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = if (miuix) Color.Transparent else foreground.copy(alpha = 0.18f),
+        contentColor = if (miuix) MaterialTheme.colorScheme.primary else foreground,
+    )
+    FilledTonalIconButton(
+        onClick = onCopy,
+        modifier = Modifier.size(size),
+        shape = if (miuix) MaterialTheme.shapes.small else RoundedCornerShape(9.dp),
+        colors = buttonColors,
+    ) {
+        Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(21.dp))
+    }
+    FilledTonalIconButton(
+        onClick = onQr,
+        modifier = Modifier.size(size),
+        shape = if (miuix) MaterialTheme.shapes.small else RoundedCornerShape(9.dp, 28.dp, 28.dp, 9.dp),
+        colors = buttonColors,
+    ) {
+        Icon(Icons.Rounded.QrCode2, stringResource(R.string.cd_qr_code))
     }
 }
 
@@ -784,22 +891,30 @@ private fun EndpointSelector(
 @Composable
 private fun EndpointRow(label: String, url: String, selected: Boolean, onSelect: () -> Unit, onCopy: (String) -> Unit) {
     val foreground = LocalContentColor.current
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    val colors = MaterialTheme.colorScheme
+    val background = when {
+        !miuix -> foreground.copy(alpha = if (selected) 0.21f else 0.08f)
+        selected -> colors.primaryContainer
+        else -> colors.surfaceContainer
+    }
+    val content = if (miuix && selected) colors.onPrimaryContainer else foreground
     Row(
         modifier = Modifier.fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .background(foreground.copy(alpha = if (selected) 0.21f else 0.08f)),
+            .background(background),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
             modifier = Modifier.weight(1f).selectable(selected, onClick = onSelect)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
-            Text(url, style = PocketMonoStyle)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = content)
+            Text(url, style = PocketMonoStyle, color = content)
         }
-        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp), tint = content)
         IconButton(onClick = { onCopy(url) }) {
-            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(18.dp))
+            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(18.dp), tint = content)
         }
     }
 }

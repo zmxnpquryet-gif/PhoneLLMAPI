@@ -285,10 +285,13 @@
     <string name="settings_rpm_unlimited">무제한</string>
     <string name="settings_queue_title">최대 요청 대기열</string>
 
-    <string name="settings_appearance_title">화면 모양</string>
-    <string name="settings_appearance_subtitle">Material 3 Expressive 모션 및 Android 12+ 다이내믹 컬러</string>
-    <string name="settings_dynamic_color_title">다이내믹 컬러 (배경화면 테마)</string>
-    <string name="settings_dynamic_color_subtitle">끄면 PhoneLLMAPI Electric Cyan &amp; Ultraviolet 팔레트를 사용합니다</string>
+    <string name="settings_appearance_title">테마</string>
+    <string name="settings_appearance_subtitle">설정 화면에만 다른 테마를 적용할 수 있어요.</string>
+    <string name="settings_app_style">앱 테마</string>
+    <string name="settings_screen_style">설정 화면</string>
+    <string name="settings_style_follow_app">앱과 동일</string>
+    <string name="settings_dynamic_color_title">다이내믹 컬러</string>
+    <string name="settings_dynamic_color_subtitle">Android 12 이상에서 배경화면 색상을 사용합니다.</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">정상</string>

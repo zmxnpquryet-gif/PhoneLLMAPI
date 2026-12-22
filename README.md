@@ -37,10 +37,11 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 
 ---
 
-## What's new in v1.2.x
+## Recent changes
 
 | Version | Highlights |
 |---|---|
+| **v2.5.1** | Choose Material (default) or Miuix in **Settings → Theme** · set a separate style for Settings · keep theme choices across launches |
 | **v1.2.5** | Redesigned all five tabs with Material 3 Expressive and Miuix · navigation rail on wide screens · preserved drafts and scroll positions · fewer UI updates during chat and model downloads |
 | **v1.2.4** | HTTP **port watchdog** (5 s state monitor, 15 s TCP port probe, 15 s cooldown, in-place rebind without dropping the loaded model) · strict model-ID resolution (no more silent prefix/family fallback; 404 instead) · progressive Vulkan offload 64 → 32 → 16 → 8 → CPU with `GPU ALL` / `GPU 32L` / `CPU` reporting · Ktor idle timeout raised to 3,600 s |
 | **v1.2.3** | System One decision requests now report real tok/s (questions per forward pass ÷ inference time) in the dashboard, request log, and notification |
@@ -137,7 +138,8 @@ The app is fully functional without Shizuku; everything below activates only whe
 - Android 12+ **Dynamic Color**, with a built-in Electric Cyan & Ultraviolet palette as the fallback.
 - Use **Home** for server controls, connection details and telemetry, **Models** for GGUF files, **Chat** to test a model, **Logs** for HTTP requests, and **Settings** for server and inference options.
 - At 700 dp or wider, navigation moves to the left. Switching tabs preserves list positions and the draft in Chat.
-- **Miuix 0.9.4** supplies switches, dropdown indicators and filter controls in the Material color scheme. Confirm numeric settings with the check mark or the keyboard’s Done key. Sliders apply when released.
+- Choose **Material** (default) or **Miuix** under **Settings → Theme**. To keep Home in Material and use Miuix only in Settings, choose **Miuix** under **Settings screen**. Select **Use app theme** to follow the app again. Changes take effect immediately and persist across launches.
+- Confirm numeric settings with the check mark or the keyboard’s Done key. Sliders apply when released.
 - Chat displays the first token immediately and batches subsequent bursts into 50 ms updates. Active downloads refresh on screen about every 100 ms. These intervals only affect the UI. API clients still receive the original stream.
 - **Forced-landscape dashboard mode** — a distraction-free monitor view with model, system metrics, and live logs; system bars hidden, screen kept awake, exit button and Back to leave. Phones use a two-column layout; tablets and foldables (roughly 760 dp × 520 dp and wider) put model + metrics on one top row with full-width logs underneath.
 - **Six languages**: English (default), 한국어, 日本語, 简体中文, 繁體中文, and Español — with Android 13+ per-app language selection and an in-app language picker on Android 8–12.
@@ -195,13 +197,13 @@ The app is fully functional without Shizuku; everything below activates only whe
 
 ### 1. Install the app
 
-For a new installation or an update to a release-signed build, download `PhoneLLMAPI-v1.2.5-arm64-release.apk` from [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest). Open the APK on the phone or use ADB.
+For a new installation or an update to a release-signed build, download `PhoneLLMAPI-v2.5.1-arm64-release.apk` from [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest). Open the APK on the phone or use ADB.
 
 ```bash
-adb install -r PhoneLLMAPI-v1.2.5-arm64-release.apk
+adb install -r PhoneLLMAPI-v2.5.1-arm64-release.apk
 ```
 
-> **Updating from v1.1.1 or earlier, or a previous legacy build?** Use `PhoneLLMAPI-v1.2.5-arm64-legacy-upgrade.apk` to keep the original debug signature. Android requires matching signatures for updates. Uninstalling deletes app data and downloaded models.
+> **Updating from v1.1.1 or earlier, or a previous legacy build?** Use `PhoneLLMAPI-v2.5.1-arm64-legacy-upgrade.apk` to keep the original debug signature. Android requires matching signatures for updates. Uninstalling deletes app data and downloaded models.
 
 ### 2. Start the server
 
@@ -564,7 +566,7 @@ Release builds are signed with your keystore when these environment variables (o
 | Native core | `ggml-org/llama.cpp` master submodule (llama.cpp 1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | Build | Gradle 9.3.1, Android Gradle Plugin 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| App version | `1.2.5` (versionCode 11) |
+| App version | `2.5.1` (versionCode 12) |
 
 ---
 

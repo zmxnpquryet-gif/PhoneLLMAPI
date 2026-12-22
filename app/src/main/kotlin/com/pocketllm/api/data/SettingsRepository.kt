@@ -10,6 +10,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.SecureRandom
 
+enum class UiStyle {
+    MATERIAL,
+    MIUIX;
+
+    companion object {
+        fun fromPreference(value: String?): UiStyle? = entries.firstOrNull { it.name == value }
+    }
+}
+
 /**
  * User-visible, persistent configuration of PocketLLM.
  *
@@ -51,6 +60,8 @@ import java.security.SecureRandom
  * @property shizukuFixedPerfMode hold the CPU cluster in a fixed high-performance frequency mode.
  * @property selectedModelId model the user wants active after (re)starting the server.
  * @property useDynamicColor use Material 3 dynamic color theming.
+ * @property appStyle style used by the dashboard, navigation and other destinations.
+ * @property settingsStyle optional override for the Settings page. Null follows [appStyle].
  * @property appLanguageTag BCP-47 tag of the selected app language; empty string follows the
  * system language.
  */
@@ -90,11 +101,15 @@ data class AppSettings(
     val shizukuFixedPerfMode: Boolean = false,
     val selectedModelId: String = "pocketllm-diagnostic:latest",
     val useDynamicColor: Boolean = true,
+    val appStyle: UiStyle = UiStyle.MATERIAL,
+    val settingsStyle: UiStyle? = null,
     val appLanguageTag: String = "",
     val defaultThinkingEnabled: Boolean = false,
     /** Default thinking token budget when thinking is enabled: -1 = unlimited, >0 = token cap. */
     val defaultThinkingBudget: Int = 1024,
-)
+) {
+    val effectiveSettingsStyle: UiStyle get() = settingsStyle ?: appStyle
+}
 
 /**
  * Converts the persisted user preferences into the runtime HTTP server configuration.
@@ -312,6 +327,8 @@ class SettingsRepository(context: Context) {
         selectedModelId = p.getString(KEY_SELECTED_MODEL_ID, AppSettings().selectedModelId)
             ?: AppSettings().selectedModelId,
         useDynamicColor = p.getBoolean(KEY_USE_DYNAMIC_COLOR, AppSettings().useDynamicColor),
+        appStyle = UiStyle.fromPreference(p.getString(KEY_APP_STYLE, null)) ?: UiStyle.MATERIAL,
+        settingsStyle = UiStyle.fromPreference(p.getString(KEY_SETTINGS_STYLE, null)),
         appLanguageTag = p.getString(KEY_APP_LANGUAGE, AppSettings().appLanguageTag) ?: "",
         defaultThinkingEnabled = p.getBoolean(
             KEY_DEFAULT_THINKING_ENABLED,
@@ -360,6 +377,8 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_SHIZUKU_FIXED_PERF_MODE, s.shizukuFixedPerfMode)
             .putString(KEY_SELECTED_MODEL_ID, s.selectedModelId)
             .putBoolean(KEY_USE_DYNAMIC_COLOR, s.useDynamicColor)
+            .putString(KEY_APP_STYLE, s.appStyle.name)
+            .putString(KEY_SETTINGS_STYLE, s.settingsStyle?.name)
             .putString(KEY_APP_LANGUAGE, s.appLanguageTag)
             .putBoolean(KEY_DEFAULT_THINKING_ENABLED, s.defaultThinkingEnabled)
             .putInt(KEY_DEFAULT_THINKING_BUDGET, s.defaultThinkingBudget)
@@ -429,6 +448,8 @@ class SettingsRepository(context: Context) {
         const val KEY_SHIZUKU_FIXED_PERF_MODE = "shizuku_fixed_perf_mode"
         const val KEY_SELECTED_MODEL_ID = "selected_model_id"
         const val KEY_USE_DYNAMIC_COLOR = "use_dynamic_color"
+        const val KEY_APP_STYLE = "app_style"
+        const val KEY_SETTINGS_STYLE = "settings_style"
         const val KEY_APP_LANGUAGE = "app_language_tag"
         const val KEY_DEFAULT_THINKING_ENABLED = "default_thinking_enabled"
         const val KEY_DEFAULT_THINKING_BUDGET = "default_thinking_budget"

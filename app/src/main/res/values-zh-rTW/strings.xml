@@ -285,10 +285,13 @@
     <string name="settings_rpm_unlimited">無限制</string>
     <string name="settings_queue_title">最大請求佇列</string>
 
-    <string name="settings_appearance_title">外觀</string>
-    <string name="settings_appearance_subtitle">Material 3 Expressive 動態效果與 Android 12+ 動態色彩</string>
-    <string name="settings_dynamic_color_title">動態色彩（桌布主題）</string>
-    <string name="settings_dynamic_color_subtitle">關閉後改用 PhoneLLMAPI 的電光青與紫外線配色</string>
+    <string name="settings_appearance_title">主題</string>
+    <string name="settings_appearance_subtitle">可以為設定頁面單獨選擇主題。</string>
+    <string name="settings_app_style">應用程式主題</string>
+    <string name="settings_screen_style">設定頁面</string>
+    <string name="settings_style_follow_app">跟隨應用程式</string>
+    <string name="settings_dynamic_color_title">動態色彩</string>
+    <string name="settings_dynamic_color_subtitle">在 Android 12 以上版本使用桌布配色。</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">正常</string>

@@ -36,7 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -67,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketllm.api.R
 import com.pocketllm.api.system.QrMatrix
+import com.pocketllm.api.data.UiStyle
+import com.pocketllm.api.ui.theme.LocalUiStyle
 import com.pocketllm.api.ui.theme.PocketMetricStyle
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import kotlinx.coroutines.delay
@@ -116,6 +120,26 @@ fun PocketTabs(
 ) {
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val colors = MaterialTheme.colorScheme
+    if (LocalUiStyle.current == UiStyle.MATERIAL) {
+        PrimaryScrollableTabRow(
+            selectedTabIndex = selectedIndex,
+            containerColor = Color.Transparent,
+            edgePadding = 0.dp,
+            minTabWidth = minTabWidth,
+            divider = {},
+        ) {
+            tabs.forEachIndexed { index, label ->
+                Tab(
+                    selected = index == selectedIndex,
+                    onClick = { onSelect(index) },
+                    selectedContentColor = colors.primary,
+                    unselectedContentColor = colors.onSurfaceVariant,
+                    text = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+        return
+    }
     TabRowWithContour(
         tabs = tabs,
         modifier = Modifier.clip(RoundedCornerShape(21.dp)),
@@ -204,14 +228,16 @@ fun ExpressiveMetricTile(
     contentColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    // A nine-sided "cookie" gives each tile a playful M3E silhouette within the 28 dp card.
-    val medallionShape = MaterialShapes.Cookie9Sided.toShape()
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (miuix) colors.onSurface else contentColor
+    val medallionShape = if (miuix) MaterialTheme.shapes.small else MaterialShapes.Cookie9Sided.toShape()
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
-        color = containerColor,
-        contentColor = contentColor,
+        shape = if (miuix) MaterialTheme.shapes.large else RoundedCornerShape(8.dp),
+        color = if (miuix) colors.surfaceContainerLowest else containerColor,
+        contentColor = foreground,
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -222,7 +248,7 @@ fun ExpressiveMetricTile(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(medallionShape)
-                        .background(contentColor.copy(alpha = 0.16f)),
+                        .background(if (miuix) containerColor else contentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -235,7 +261,7 @@ fun ExpressiveMetricTile(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
-                    color = contentColor.copy(alpha = 0.82f),
+                    color = foreground.copy(alpha = 0.82f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -247,7 +273,7 @@ fun ExpressiveMetricTile(
             Text(
                 text = value,
                 style = PocketMetricStyle,
-                color = contentColor,
+                color = foreground,
                 maxLines = 1,
                 softWrap = false,
                 autoSize = TextAutoSize.StepBased(
@@ -263,7 +289,7 @@ fun ExpressiveMetricTile(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.72f),
+                    color = foreground.copy(alpha = 0.72f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

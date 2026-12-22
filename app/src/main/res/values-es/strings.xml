@@ -285,10 +285,13 @@
     <string name="settings_rpm_unlimited">Sin límite</string>
     <string name="settings_queue_title">Cola máxima de solicitudes</string>
 
-    <string name="settings_appearance_title">Apariencia</string>
-    <string name="settings_appearance_subtitle">Movimiento Material 3 Expressive y color dinámico de Android 12+</string>
-    <string name="settings_dynamic_color_title">Color dinámico (tema del fondo de pantalla)</string>
-    <string name="settings_dynamic_color_subtitle">Desactívalo para usar la paleta Cian eléctrico y ultravioleta de PhoneLLMAPI</string>
+    <string name="settings_appearance_title">Tema</string>
+    <string name="settings_appearance_subtitle">Puedes elegir un tema distinto para Ajustes.</string>
+    <string name="settings_app_style">Tema de la app</string>
+    <string name="settings_screen_style">Pantalla de ajustes</string>
+    <string name="settings_style_follow_app">Como la app</string>
+    <string name="settings_dynamic_color_title">Color dinámico</string>
+    <string name="settings_dynamic_color_subtitle">Usa los colores del fondo de pantalla en Android 12 o posterior.</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">Normal</string>

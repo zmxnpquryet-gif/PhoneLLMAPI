@@ -1,6 +1,8 @@
 package com.pocketllm.api.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.LocalOverscrollFactory
+import androidx.compose.foundation.OverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -16,6 +18,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -24,36 +27,31 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pocketllm.api.data.UiStyle
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.defaultTextStyles
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColors
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
 
-/**
- * PocketLLM — Material 3 Expressive (M3E) design system, 2026 edition.
- *
- * Visual direction
- * ----------------
- * Deep carbon / ink surfaces lit by electric cyan, cobalt, ultraviolet and emerald accents in dark
- * mode; luminous porcelain surfaces anchored by cobalt, teal and violet in light mode. Every
- * surface role (container, lowest → highest, bright/dim) is spelled out explicitly so the app
- * never falls back to the default purple baseline scheme.
- *
- * Usage:
- * ```
- * PocketLlmTheme {
- *     // Material 3 + Material 3 Expressive components, shapes and typography
- * }
- * ```
- * On Android 12+ the palette is replaced by the wallpaper-derived dynamic scheme unless
- * `dynamicColor = false` is passed.
- */
+internal val LocalUiStyle = staticCompositionLocalOf { UiStyle.MATERIAL }
+
+private class StyleDefaults(
+    val material: ColorScheme,
+    val miuix: ColorScheme,
+    val platformScroll: OverscrollFactory?,
+    val miuixScroll: OverscrollFactory?,
+)
+
+private val LocalStyles = staticCompositionLocalOf<StyleDefaults> { error("Missing PocketLlmTheme") }
+
+/** Share wallpaper accents across styles, keeping the two sets of surfaces independent. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PocketLlmTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    style: UiStyle = UiStyle.MATERIAL,
     content: @Composable () -> Unit,
 ) {
     val colorScheme: ColorScheme = when {
@@ -68,34 +66,59 @@ fun PocketLlmTheme(
         else -> PocketLightColorScheme
     }
 
-    // The Miuix switches, dropdown arrows and tab strips follow the Material palette,
-    // including wallpaper colors. Material remains the source of motion and typography.
-    val miuix = remember(colorScheme, darkTheme) {
-        val base = if (darkTheme) miuixDarkColors() else miuixLightColors()
-        base.copy(
-            primary = colorScheme.primary,
-            onPrimary = colorScheme.onPrimary,
-            secondary = colorScheme.outlineVariant,
-            onSecondary = colorScheme.surfaceContainerLowest,
-            disabledPrimary = colorScheme.primary.copy(alpha = 0.38f),
-            onSurface = colorScheme.onSurface,
-            onSurfaceVariantSummary = colorScheme.onSurfaceVariant,
-            onSurfaceVariantActions = colorScheme.onSurfaceVariant,
-            onBackground = colorScheme.onSurface,
-            surface = colorScheme.surfaceContainerHigh,
-            surfaceContainer = colorScheme.surfaceContainerLowest,
+    val neutral = remember(darkTheme) { if (darkTheme) miuixDarkColors() else miuixLightColors() }
+    val miuixScheme = remember(colorScheme, neutral) {
+        colorScheme.copy(
+            surface = neutral.surfaceVariant,
+            onSurface = neutral.onSurface,
+            surfaceContainerLowest = neutral.surfaceContainer,
+            surfaceContainerLow = neutral.secondaryVariant,
+            surfaceContainer = neutral.surface,
+            surfaceContainerHigh = neutral.surfaceContainerHigh,
+            surfaceContainerHighest = neutral.surfaceContainerHighest,
+            surfaceVariant = neutral.secondaryVariant,
+            outlineVariant = neutral.dividerLine,
         )
     }
+    val miuix = remember(colorScheme, neutral) {
+        neutral.copy(
+            primary = colorScheme.primary,
+            onPrimary = colorScheme.onPrimary,
+            disabledPrimary = colorScheme.primary.copy(alpha = 0.38f),
+            onSurfaceVariantSummary = colorScheme.onSurfaceVariant,
+            onSurfaceVariantActions = colorScheme.onSurfaceVariant,
+            surfaceContainerHigh = colorScheme.primaryContainer,
+        )
+    }
+    val platformScroll = LocalOverscrollFactory.current
     MiuixTheme(colors = miuix, textStyles = remember { defaultTextStyles(body2 = PocketTypography.labelMedium) }) {
-        MaterialExpressiveTheme(
-            colorScheme = colorScheme,
-            motionScheme = remember { MotionScheme.expressive() },
-            shapes = PocketShapes,
-            typography = PocketTypography,
-        ) {
-            // Use the Material corner treatment without compiling a shader on the first tab change.
-            CompositionLocalProvider(LocalSquircleEnabled provides false, content = content)
+        val miuixScroll = LocalOverscrollFactory.current
+        val defaults = remember(colorScheme, miuixScheme, platformScroll, miuixScroll) {
+            StyleDefaults(colorScheme, miuixScheme, platformScroll, miuixScroll)
         }
+        CompositionLocalProvider(LocalStyles provides defaults, LocalSquircleEnabled provides false) {
+            PocketScreenStyle(style, content)
+        }
+    }
+}
+
+/** A fixed composition tree keeps scroll positions and local edits intact during live switches. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun PocketScreenStyle(style: UiStyle, content: @Composable () -> Unit) {
+    val defaults = LocalStyles.current
+    val miuix = style == UiStyle.MIUIX
+    CompositionLocalProvider(
+        LocalUiStyle provides style,
+        LocalOverscrollFactory provides if (miuix) defaults.miuixScroll else defaults.platformScroll,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = if (miuix) defaults.miuix else defaults.material,
+            motionScheme = if (miuix) MotionScheme.standard() else MotionScheme.expressive(),
+            shapes = if (miuix) MiuixShapes else PocketShapes,
+            typography = if (miuix) MiuixTypography else PocketTypography,
+            content = content,
+        )
     }
 }
 
@@ -260,6 +283,14 @@ val PocketShapes: Shapes = Shapes(
     medium = RoundedCornerShape(20.dp),
     large = RoundedCornerShape(28.dp),
     extraLarge = RoundedCornerShape(36.dp),
+)
+
+private val MiuixShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp),
 )
 
 // ---------------------------------------------------------------------------------------------
@@ -430,6 +461,15 @@ val PocketTypography: Typography = Typography(
     labelLargeEmphasized = PocketLabelLarge.copy(fontWeight = FontWeight.Bold),
     labelMediumEmphasized = PocketLabelMedium.copy(fontWeight = FontWeight.Bold),
     labelSmallEmphasized = PocketLabelSmall.copy(fontWeight = FontWeight.SemiBold),
+)
+
+private val MiuixTypography = PocketTypography.copy(
+    headlineLarge = PocketHeadlineLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+    headlineMedium = PocketHeadlineMedium.copy(fontWeight = FontWeight.Medium),
+    headlineSmall = PocketHeadlineSmall.copy(fontWeight = FontWeight.Medium),
+    titleLarge = PocketTitleLarge.copy(fontWeight = FontWeight.SemiBold),
+    titleMedium = PocketTitleMedium.copy(fontWeight = FontWeight.Medium),
+    titleSmall = PocketTitleSmall.copy(fontWeight = FontWeight.Medium),
 )
 
 // ---------------------------------------------------------------------------------------------

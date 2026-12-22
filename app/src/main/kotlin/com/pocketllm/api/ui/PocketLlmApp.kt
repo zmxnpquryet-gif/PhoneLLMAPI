@@ -21,18 +21,23 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
@@ -69,6 +74,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -80,6 +87,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pocketllm.api.R
+import com.pocketllm.api.data.UiStyle
 import com.pocketllm.api.system.AppLocaleManager
 import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.ui.screens.DashboardScreen
@@ -88,8 +96,14 @@ import com.pocketllm.api.ui.screens.LogsScreen
 import com.pocketllm.api.ui.screens.ModelsScreen
 import com.pocketllm.api.ui.screens.PlaygroundScreen
 import com.pocketllm.api.ui.screens.SettingsScreen
+import com.pocketllm.api.ui.theme.LocalUiStyle
 import com.pocketllm.api.ui.theme.PocketLlmTheme
+import com.pocketllm.api.ui.theme.PocketScreenStyle
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.NavigationBar as MiuixNavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarDefaults as MiuixNavigationBarDefaults
+import top.yukonga.miuix.kmp.basic.NavigationRail as MiuixNavigationRail
+import top.yukonga.miuix.kmp.basic.NavigationRailItem as MiuixNavigationRailItem
 
 /**
  * The five top-level destinations of PocketLLM.
@@ -109,7 +123,8 @@ private enum class PocketTab(@StringRes val labelRes: Int, val icon: ImageVector
 fun PocketLlmApp(viewModel: AppViewModel) {
     val ui = viewModel.uiState.collectAsStateWithLifecycle()
     val dynamicColor by remember(ui) { derivedStateOf { ui.value.settings.useDynamicColor } }
-    PocketLlmTheme(dynamicColor = dynamicColor) {
+    val appStyle by remember(ui) { derivedStateOf { ui.value.settings.appStyle } }
+    PocketLlmTheme(dynamicColor = dynamicColor, style = appStyle) {
         PocketShell(viewModel, ui)
     }
 }
@@ -233,16 +248,7 @@ private fun PocketShell(viewModel: AppViewModel, ui: State<PocketLlmUiState>) {
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (!useRail && !WindowInsets.isImeVisible) {
-                ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                    PocketTab.entries.forEach { tab ->
-                        ShortNavigationBarItem(
-                            selected = tab == selectedTab,
-                            onClick = { selectTab(tab) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { TabLabel(tab) },
-                        )
-                    }
-                }
+                BottomNavigation(selectedTab, selectTab)
             }
         },
     ) { innerPadding ->
@@ -250,25 +256,7 @@ private fun PocketShell(viewModel: AppViewModel, ui: State<PocketLlmUiState>) {
             modifier = Modifier.fillMaxSize().padding(innerPadding)
                 .consumeWindowInsets(innerPadding).imePadding(),
         ) {
-            if (useRail) {
-                NavigationRail(
-                    modifier = Modifier.fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 12.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    windowInsets = WindowInsets(0),
-                ) {
-                    PocketTab.entries.forEach { tab ->
-                        NavigationRailItem(
-                            selected = tab == selectedTab,
-                            onClick = { selectTab(tab) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { TabLabel(tab) },
-                        )
-                    }
-                }
-            }
+            if (useRail) SideNavigation(selectedTab, selectTab)
             AnimatedContent(
                 targetState = selectedTab,
                 modifier = Modifier.weight(1f),
@@ -282,16 +270,110 @@ private fun PocketShell(viewModel: AppViewModel, ui: State<PocketLlmUiState>) {
             ) { tab ->
                 savedScreens.SaveableStateProvider(tab.name) {
                     val maxWidth = if (tab == PocketTab.MODELS) 1100.dp else 760.dp
-                    Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = maxWidth).fillMaxSize()) {
-                        Destination(
-                            tab = tab,
-                            viewModel = viewModel,
-                            ui = ui,
-                            openModels = { selectTab(PocketTab.MODELS) },
-                            importModel = { ggufPicker.launch(arrayOf("*/*")) },
-                        )
+                    val page: @Composable () -> Unit = {
+                        Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = maxWidth).fillMaxSize()) {
+                            Destination(
+                                tab = tab,
+                                viewModel = viewModel,
+                                ui = ui,
+                                openModels = { selectTab(PocketTab.MODELS) },
+                                importModel = { ggufPicker.launch(arrayOf("*/*")) },
+                            )
+                        }
+                    }
+                    if (tab == PocketTab.SETTINGS) {
+                        val style by remember(ui) { derivedStateOf { ui.value.settings.effectiveSettingsStyle } }
+                        PocketScreenStyle(style) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+                                page()
+                            }
+                        }
+                    } else {
+                        page()
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BottomNavigation(selectedTab: PocketTab, selectTab: (PocketTab) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        MiuixNavigationBar(color = colors.surfaceContainerLowest) {
+            // Keep inactive text legible and let rows grow with the system font size.
+            PocketTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                val tint = if (selected) colors.primary else colors.onSurfaceVariant
+                Column(
+                    modifier = Modifier.weight(1f)
+                        .selectable(selected, role = Role.Tab, onClick = { selectTab(tab) })
+                        .heightIn(min = MiuixNavigationBarDefaults.ItemHeight)
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(tab.icon, null, Modifier.size(MiuixNavigationBarDefaults.IconSize), tint = tint)
+                    Text(
+                        text = stringResource(tab.labelRes),
+                        color = tint,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = MiuixNavigationBarDefaults.LabelFontSize,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    } else {
+        ShortNavigationBar(containerColor = colors.surfaceContainerLowest) {
+            PocketTab.entries.forEach { tab ->
+                ShortNavigationBarItem(
+                    selected = tab == selectedTab,
+                    onClick = { selectTab(tab) },
+                    icon = { Icon(tab.icon, contentDescription = null) },
+                    label = { TabLabel(tab) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideNavigation(selectedTab: PocketTab, selectTab: (PocketTab) -> Unit) {
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        MiuixNavigationRail(
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            defaultWindowInsetsPadding = false,
+        ) {
+            PocketTab.entries.forEach { tab ->
+                MiuixNavigationRailItem(
+                    selected = tab == selectedTab,
+                    onClick = { selectTab(tab) },
+                    icon = tab.icon,
+                    label = stringResource(tab.labelRes),
+                )
+            }
+        }
+    } else {
+        NavigationRail(
+            modifier = Modifier.fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 12.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            windowInsets = WindowInsets(0),
+        ) {
+            PocketTab.entries.forEach { tab ->
+                NavigationRailItem(
+                    selected = tab == selectedTab,
+                    onClick = { selectTab(tab) },
+                    icon = { Icon(tab.icon, contentDescription = null) },
+                    label = { TabLabel(tab) },
+                )
             }
         }
     }
@@ -360,6 +442,7 @@ private fun Destination(
                 viewModel.setAppLanguage(tag)
             },
             onUpdateSettings = viewModel::updateSettings,
+            onUpdateAppearance = viewModel::updateAppearance,
             onApplyPreset = viewModel::applyOptimizationPreset,
             onRegenerateKey = viewModel::regenerateApiKey,
             onRequestBatteryExempt = { viewModel.requestBatteryOptimizationExemption() },

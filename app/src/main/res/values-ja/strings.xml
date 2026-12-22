@@ -285,10 +285,13 @@
     <string name="settings_rpm_unlimited">無制限</string>
     <string name="settings_queue_title">リクエストキューの最大数</string>
 
-    <string name="settings_appearance_title">外観</string>
-    <string name="settings_appearance_subtitle">Material 3 Expressive のモーションと Android 12 以上のダイナミックカラー</string>
-    <string name="settings_dynamic_color_title">ダイナミックカラー (壁紙テーマ)</string>
-    <string name="settings_dynamic_color_subtitle">オフにすると PhoneLLMAPI の Electric Cyan &amp; Ultraviolet パレットを使用します</string>
+    <string name="settings_appearance_title">テーマ</string>
+    <string name="settings_appearance_subtitle">設定画面には別のテーマを適用できます。</string>
+    <string name="settings_app_style">アプリのテーマ</string>
+    <string name="settings_screen_style">設定画面</string>
+    <string name="settings_style_follow_app">アプリと同じ</string>
+    <string name="settings_dynamic_color_title">ダイナミックカラー</string>
+    <string name="settings_dynamic_color_subtitle">Android 12 以降で壁紙の色を使用します。</string>
 
     <!-- System Health & WakeLock Labels -->
     <string name="thermal_none">正常</string>

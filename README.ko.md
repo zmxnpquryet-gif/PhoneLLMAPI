@@ -35,10 +35,11 @@
 
 ---
 
-## v1.2.x 변경 사항
+## 최근 변경 사항
 
 | 버전 | 핵심 |
 |---|---|
+| **v2.5.1** | **설정 → 테마**에서 기본 Material과 Miuix 중 선택 · 설정 화면에 별도 테마 적용 · 앱을 다시 열어도 선택 유지 |
 | **v1.2.5** | Material 3 Expressive와 Miuix로 5개 탭 개편 · 넓은 화면에서 왼쪽 탐색 메뉴 지원 · 탭 이동 시 입력 초안과 스크롤 위치 유지 · 테스트 채팅과 모델 다운로드 중 화면 갱신 횟수 감소 |
 | **v1.2.4** | HTTP **포트 워치독**(5초 상태 점검 · 15초 TCP 프로브 · 15초 쿨다운 · 로드된 모델 유지한 채 재바인딩) · 엄격한 모델 ID 해석(접두사/패밀리 폴백 제거, 없으면 404) · Vulkan 64 → 32 → 16 → 8 → CPU 점진 오프로드(`GPU ALL` / `GPU 32L` / `CPU` 표시) · Ktor 유휴 타임아웃 3,600초 |
 | **v1.2.3** | System One 요청도 대시보드·요청 로그·알림에 실제 tok/s 표시(질문 수 ÷ 추론 시간) |
@@ -133,7 +134,8 @@ Shizuku 없이도 100% 정상 동작하며, Shizuku가 준비된 상태에서 �
 - Android 12+ **Dynamic Color**, 기본 대체 팔레트는 Electric Cyan & Ultraviolet.
 - **대시보드**에서 서버를 제어하고 연결 주소와 상태를 확인합니다. **모델**에서 GGUF 파일을 관리하고 **테스트**에서 채팅을 실행합니다. **로그**에서 HTTP 요청을 확인하고 **설정**에서 서버와 추론 옵션을 조정합니다.
 - 화면 너비가 700dp 이상이면 탐색 메뉴가 왼쪽으로 이동합니다. 탭을 옮겨도 목록 위치와 작성 중인 테스트 메시지가 유지됩니다.
-- 설정 스위치, 드롭다운 표시와 필터에 **Miuix 0.9.4**를 적용했습니다. 숫자 입력은 체크 버튼이나 키보드 완료를 누르면 적용됩니다. 슬라이더는 손을 뗄 때 적용됩니다.
+- **설정 → 테마**에서 앱 테마를 선택하세요. 기본값은 **Material**입니다. 대시보드를 Material로 두고 설정에만 **Miuix**를 적용하려면 **설정 화면**에서 **Miuix**를 고르세요. **앱과 동일**을 선택하면 다시 앱 테마를 따릅니다. 변경 사항은 즉시 적용되고 앱을 다시 열어도 유지됩니다.
+- 숫자 입력은 체크 버튼이나 키보드 완료를 누르면 적용됩니다. 슬라이더는 손을 뗄 때 적용됩니다.
 - 테스트 채팅은 첫 토큰을 바로 표시한 뒤 빠르게 들어오는 응답을 50ms 단위로 모아 표시합니다. 다운로드 중에는 약 100ms 간격으로 진행률을 갱신합니다. 외부 API의 응답 주기는 그대로입니다.
 - **가로 고정 대시보드 모드** — 모델·시스템 지표·실시간 로그만 남긴 모니터 뷰. 시스템 바 숨김, 화면 켜짐 유지, 종료 버튼·뒤로 가기 복귀. 폰은 2열, 태블릿·폴더블(약 760 dp × 520 dp 이상)은 상단 한 줄 모델+지표와 전체 너비 로그.
 - **6개 언어**: English, 한국어, 日本語, 简体中文, 繁體中文, Español — Android 13+ 앱별 언어 설정, Android 8–12는 앱 내 언어 선택.
@@ -163,13 +165,13 @@ Shizuku 없이도 100% 정상 동작하며, Shizuku가 준비된 상태에서 �
 
 ### 1. 설치
 
-처음 설치하거나 기존 정식 서명 버전을 업데이트하려면 [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest)에서 `PhoneLLMAPI-v1.2.5-arm64-release.apk`를 받으세요. 휴대폰에서 파일을 열거나 ADB로 설치할 수 있습니다.
+처음 설치하거나 기존 정식 서명 버전을 업데이트하려면 [**Releases**](https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest)에서 `PhoneLLMAPI-v2.5.1-arm64-release.apk`를 받으세요. 휴대폰에서 파일을 열거나 ADB로 설치할 수 있습니다.
 
 ```bash
-adb install -r PhoneLLMAPI-v1.2.5-arm64-release.apk
+adb install -r PhoneLLMAPI-v2.5.1-arm64-release.apk
 ```
 
-> **v1.1.1 이하 또는 기존 legacy 버전을 사용 중이라면** 같은 디버그 키로 서명된 `PhoneLLMAPI-v1.2.5-arm64-legacy-upgrade.apk`를 설치하세요. Android는 서명이 같아야 업데이트할 수 있습니다. 앱을 삭제하면 앱 데이터와 다운로드한 모델도 지워집니다.
+> **v1.1.1 이하 또는 기존 legacy 버전을 사용 중이라면** 같은 디버그 키로 서명된 `PhoneLLMAPI-v2.5.1-arm64-legacy-upgrade.apk`를 설치하세요. Android는 서명이 같아야 업데이트할 수 있습니다. 앱을 삭제하면 앱 데이터와 다운로드한 모델도 지워집니다.
 
 ### 2. 서버 시작
 
@@ -364,7 +366,7 @@ cd PhoneLLMAPI
 | 네이티브 코어 | `ggml-org/llama.cpp` master 서브모듈(1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | 빌드 | Gradle 9.3.1, AGP 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| 앱 버전 | `1.2.5` (versionCode 11) |
+| 앱 버전 | `2.5.1` (versionCode 12) |
 
 ---
 
