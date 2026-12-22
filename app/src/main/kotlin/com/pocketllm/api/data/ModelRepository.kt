@@ -7,6 +7,7 @@ import com.pocketllm.api.protocol.ollama.OllamaPullProgress
 import com.pocketllm.api.server.ModelCatalogBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.Proxy
 import java.security.MessageDigest
@@ -75,27 +77,37 @@ data class DownloadProgress(
  * [localModels] and invokes [onModelsRegistered] so the model lifecycle manager can refresh its
  * installed set.
  *
- * @param context any context; the application context is retained.
+ * @param modelsDir directory holding the model, partial download, and metadata files.
  * @param onModelsRegistered callback fired with the full, freshly scanned list after every scan.
  * @param downloadClient HTTP client used for model downloads (injected for tests).
  */
-class ModelRepository(
-    context: Context,
-    private val onModelsRegistered: (List<ModelDescriptor>) -> Unit = {},
-    downloadClient: OkHttpClient = defaultDownloadClient(),
-    private val limits: ModelStorageLimits = ModelStorageLimits(),
+class ModelRepository internal constructor(
+    val modelsDir: File,
+    private val onModelsRegistered: (List<ModelDescriptor>) -> Unit,
+    downloadClient: OkHttpClient,
+    private val limits: ModelStorageLimits,
+    private val openDocument: (Uri) -> InputStream?,
 ) : ModelCatalogBridge {
 
-    private val appContext: Context = context.applicationContext
+    constructor(
+        context: Context,
+        onModelsRegistered: (List<ModelDescriptor>) -> Unit = {},
+        downloadClient: OkHttpClient = defaultDownloadClient(),
+        limits: ModelStorageLimits = ModelStorageLimits(),
+    ) : this(
+        File(context.applicationContext.filesDir, "models"),
+        onModelsRegistered,
+        downloadClient,
+        limits,
+        context.applicationContext.contentResolver::openInputStream,
+    )
+
     private val downloadClient = downloadClient.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .proxy(Proxy.NO_PROXY)
         .dns(RegistryPolicy.dns(downloadClient.dns))
         .build()
-
-    /** Directory holding every local `.gguf`, `.part` and `.meta.json` file. */
-    val modelsDir: File = File(appContext.filesDir, "models")
 
     private val _localModels = MutableStateFlow<List<ModelDescriptor>>(emptyList())
 
@@ -107,8 +119,12 @@ class ModelRepository(
     /** Per-tag download progress for catalog pulls and direct-URL pulls. */
     val downloads: StateFlow<Map<String, DownloadProgress>> = _downloads.asStateFlow()
 
-    /** Producer coroutine of each in-flight download, keyed by model tag, for cancellation. */
-    private val activeDownloads = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+    // A late progress callback must never determine whether the user wanted to keep the file.
+    private class Transfer(val job: Job) {
+        @Volatile var pauseRequested = false
+    }
+
+    private val activeDownloads = ConcurrentHashMap<String, Transfer>()
 
     private val scanLock = Any()
 
@@ -216,10 +232,10 @@ class ModelRepository(
     fun downloadCatalogModel(item: CatalogModel): Flow<OllamaPullProgress> = channelFlow {
         RegistryPolicy.validate(item.directDownloadUrl.toHttpUrl(), redirect = false)
         val tag = item.ollamaTag
-        val producerJob = kCoroutineContext.job
+        val transfer = Transfer(kCoroutineContext.job)
         if (!modelWrite.tryLock()) throw IOException("Another model transfer is in progress")
         try {
-            activeDownloads[tag] = producerJob
+            synchronized(activeDownloads) { activeDownloads[tag] = transfer }
             _downloads.update { current ->
                 val priorBytes = current[tag]?.downloadedBytes?.coerceAtLeast(0L) ?: 0L
                 current + (tag to DownloadProgress(
@@ -245,7 +261,7 @@ class ModelRepository(
         } catch (t: Throwable) {
             // OkHttp call.cancel() triggered by pause/cancel can throw IOException("Canceled")
             // before coroutine ensureActive() runs. Do not misreport an intentional stop as failure.
-            if (!kCoroutineContext.isActive || activeDownloads[tag] !== producerJob) {
+            if (!kCoroutineContext.isActive) {
                 throw CancellationException("Download stopped for $tag", t)
             }
             _downloads.update { current ->
@@ -259,70 +275,65 @@ class ModelRepository(
             throw t
         } finally {
             try {
-                activeDownloads.remove(tag, producerJob)
                 val status = _downloads.value[tag]?.status
-                if (status != "paused" && status != "completed") {
-                    safeModelFile(item.fileName)?.let { target ->
-                        File(target.parentFile, target.name + ".part").delete()
+                if (status != "completed") {
+                    val part = partialFile(item.fileName)
+                    if (transfer.pauseRequested) {
+                        // Publish the actual offset after closing the stream. Progress events
+                        // can be up to one reporting interval behind the bytes on disk.
+                        _downloads.update { current ->
+                            val prior = current.getValue(tag)
+                            current + (tag to prior.copy(
+                                status = "paused",
+                                downloadedBytes = part?.length() ?: 0L,
+                                bytesPerSec = 0L,
+                                error = null,
+                            ))
+                        }
+                    } else {
+                        part?.delete()
+                        if (status != "failed" || item.repoId == "direct-url") _downloads.update { it - tag }
                     }
-                    if (status != "failed" || item.repoId == "direct-url") _downloads.update { it - tag }
                 }
             } finally {
+                activeDownloads.remove(tag, transfer)
                 modelWrite.unlock()
             }
         }
     }.flowOn(Dispatchers.IO)
 
-    /**
-     * Pauses an in-flight download for [ollamaTag]. The partial `.part` file is kept on disk so
-     * the next pull resumes from the exact byte offset via HTTP Range.
-     */
+    private fun partialFile(fileName: String): File? =
+        safeModelFile(fileName)?.let { File(it.parentFile, it.name + ".part") }
+
+    /** Pausing retains the partial file, including bytes not yet shown in progress. */
     fun pauseDownload(ollamaTag: String) {
-        val tag = ollamaTag.trim()
-        val job = activeDownloads.remove(tag)
-        _downloads.update { current ->
-            val progress = current[tag] ?: return@update current
-            if (progress.status == "downloading" || progress.status == "verifying") {
-                current + (tag to progress.copy(status = "paused", bytesPerSec = 0L, error = null))
-            } else {
-                current
-            }
-        }
-        job?.cancel(CancellationException("Download paused by user: $tag"))
+        val transfer = activeDownloads[ollamaTag.trim()] ?: return
+        transfer.pauseRequested = true
+        transfer.job.cancel(CancellationException("Download paused by user"))
     }
 
     /** Cancellation discards partial data. Only an explicit UI pause keeps it. */
     fun cancelDownload(ollamaTag: String) {
-        activeDownloads[ollamaTag.trim()]?.cancel()
+        val transfer = activeDownloads[ollamaTag.trim()] ?: return
+        transfer.pauseRequested = false
+        transfer.job.cancel()
     }
 
-    /**
-     * Cancels an active, paused, or failed download for [ollamaTag], waits for any open file
-     * stream to close, deletes the `.part` file from disk, and removes the download progress
-     * entry so the UI returns cleanly to its initial pre-download state.
-     */
+    /** Wait for the writer to close before discarding a paused or failed download. */
     suspend fun cancelAndDeleteDownload(ollamaTag: String) = withContext(Dispatchers.IO) {
         val tag = ollamaTag.trim()
         if (tag.isEmpty()) return@withContext
-        val job = activeDownloads.remove(tag)
-        val existingProgress = _downloads.value[tag]
-        _downloads.update { it - tag }
-        if (job != null) {
-            job.cancel(CancellationException("Download cancelled and deleted by user: $tag"))
-            runCatching { job.join() }
+        activeDownloads[tag]?.let { transfer ->
+            transfer.pauseRequested = false
+            transfer.job.cancel(CancellationException("Download cancelled and deleted by user"))
+            transfer.job.join()
         }
-        val fileName = existingProgress?.fileName
-            ?: ModelCatalog.findByTagOrName(tag)?.fileName
-        if (!fileName.isNullOrBlank()) {
-            safeModelFile(fileName)?.let { target ->
-                val part = File(target.parentFile, target.name + ".part")
-                if (part.exists()) {
-                    part.delete()
-                }
-            }
-        }
-        _downloads.update { current ->
-            if (activeDownloads.containsKey(tag)) current else current - tag
+        // A resume may start while join() is suspended. Never delete its open file.
+        synchronized(activeDownloads) {
+            if (activeDownloads.containsKey(tag)) return@synchronized
+            val fileName = _downloads.value[tag]?.fileName ?: ModelCatalog.findByTagOrName(tag)?.fileName
+            if (fileName != null) partialFile(fileName)?.delete()
+            _downloads.update { it - tag }
         }
     }
 
@@ -625,7 +636,10 @@ class ModelRepository(
             currentCoroutineContext().ensureActive()
             RegistryPolicy.validate(next.url, redirect = hop > 0)
             val call = downloadClient.newCall(next)
-            val cancelHook = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            // A completion handler on the producer itself runs too late to interrupt
+            // execute()/read(). This child completes as soon as its parent is cancelled.
+            val callLifetime = Job(currentCoroutineContext().job)
+            callLifetime.invokeOnCompletion { cause ->
                 if (cause != null) call.cancel()
             }
             try {
@@ -639,7 +653,7 @@ class ModelRepository(
                     next = next.newBuilder().url(redirect).build()
                 }
             } finally {
-                cancelHook.dispose()
+                callLifetime.complete()
             }
         }
         throw IOException("Too many model registry redirects")
@@ -685,6 +699,7 @@ class ModelRepository(
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val read = input.read(buffer)
+                    currentCoroutineContext().ensureActive()
                     if (read < 0) break
                     if (read == 0) continue
                     limits.checkWrite(limit, downloaded, read.toLong(), modelsDir.usableSpace)
@@ -829,7 +844,7 @@ class ModelRepository(
         ensureModelsDir()
         val temp = File(modelsDir, ".import-${UUID.randomUUID()}.part")
         try {
-            val input = appContext.contentResolver.openInputStream(uri)
+            val input = openDocument(uri)
                 ?: throw IOException("Unable to open the selected file")
             input.use { source ->
                 FileOutputStream(temp).use { sink ->
@@ -839,6 +854,7 @@ class ModelRepository(
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val count = source.read(buffer)
+                        currentCoroutineContext().ensureActive()
                         if (count < 0) break
                         limits.checkWrite(limit, written, count.toLong(), modelsDir.usableSpace)
                         sink.write(buffer, 0, count)
@@ -866,6 +882,7 @@ class ModelRepository(
                 ?: throw IOException("Invalid import file name: $targetName")
             val tag = uniqueImportTag(rawTag, targetName)
 
+            currentCoroutineContext().ensureActive()
             if (!temp.renameTo(target)) {
                 throw IOException("Failed to store imported model as ${target.name}")
             }

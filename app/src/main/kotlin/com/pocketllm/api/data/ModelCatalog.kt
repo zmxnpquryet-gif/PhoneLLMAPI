@@ -443,7 +443,7 @@ object ModelCatalog {
                 ?.let { return it }
         }
 
-        findByFileName(normalized)?.let { return it }
+        findByFileName("$normalized.gguf")?.let { return it }
         all.firstOrNull { it.displayName.equals(normalized, ignoreCase = true) }?.let { return it }
         all.firstOrNull { it.repoId.equals(normalized, ignoreCase = true) }?.let { return it }
         return null
