@@ -17,7 +17,7 @@ Native `llama.cpp` · Ollama-first REST API · OpenAI-compatible `/v1` · System
 
 </div>
 
-**PhoneLLMAPI** turns an Android phone into a self-hosted, OpenAI- and Ollama-compatible LLM server. It embeds the upstream [`llama.cpp`](https://github.com/ggml-org/llama.cpp) engine natively over JNI, streams GGUF models from Hugging Face straight onto the phone, and serves them to anything on your Wi-Fi, Tailscale network, or VPN on the standard Ollama port **`11434`** — `curl`, the `ollama` CLI, Open WebUI, or any OpenAI SDK.
+**PhoneLLMAPI** turns an Android phone into a self-hosted, OpenAI- and Ollama-compatible LLM server. It embeds the upstream [`llama.cpp`](https://github.com/ggml-org/llama.cpp) engine natively over JNI, streams GGUF models from Hugging Face straight onto the phone, and serves local clients on **`127.0.0.1:11434`**. Remote clients require an authenticated encrypted tunnel.
 
 No cloud. No GPU server. No PC required — just a phone in your pocket.
 
@@ -31,9 +31,9 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 - **One server, three API surfaces** — Ollama REST/NDJSON first, OpenAI `/v1/*` compatibility, and the **System One** single-pass decision API.
 - **GPU when it helps, CPU when it must** — Vulkan GPU offload degrades 64 → 32 → 16 → 8 → CPU layers without failing the load.
 - **Instant smoke test** — a built-in, zero-download diagnostic engine lets you verify every endpoint before pulling a real model.
-- **Built to survive Doze** — foreground service, watchdog WakeLock, low-latency Wi-Fi lock, mDNS discovery, an HTTP port watchdog, and battery-optimization exemption.
+- **Built to survive Doze** — foreground service, watchdog WakeLock, low-latency Wi-Fi lock, an HTTP port watchdog, and battery-optimization exemption.
 - **Optional Shizuku Turbo** — doze whitelist, pre-load RAM cleanup (`am kill-all`), and fixed-performance mode when Shizuku is available.
-- **Material 3 Expressive and Miuix UI** in six languages, with a LAN/Tailscale QR code, copyable client snippets, and a forced-landscape dashboard mode.
+- **Material 3 Expressive and Miuix UI** in six languages, with a local URL QR code, copyable client snippets, and a forced-landscape dashboard mode.
 
 ---
 
@@ -78,9 +78,9 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 - **Thinking models handled live** — `<think>` blocks are separated from the answer in real time into `message.thinking` (Ollama) or `reasoning_content` (OpenAI).
 - **SSE streaming with usage** — pass `"stream_options": {"include_usage": true}` to receive a final usage chunk.
 - **Ollama `keep_alive` semantics** — preload a model, keep it loaded, or unload it (empty prompt / messages with `keep_alive: 0`).
-- **Model management over HTTP** — `POST /api/pull` downloads a catalog tag or a direct `.gguf` URL; `DELETE /api/delete` removes one.
+- **Model management over HTTP** — `POST /api/pull` downloads a catalog tag or a Hugging Face HTTPS `resolve` URL for a `.gguf` file; `DELETE /api/delete` removes one.
 - **Strict model resolution** — exact ID, `:latest` alias, case-insensitive exact, or exact display name only. `qwen3.5:0.8b` will never silently load `qwen3.5:2b`; an unknown ID returns `404`.
-- **Optional auth & rate limiting** — constant-time comparison for `Authorization: Bearer` and `X-API-Key`, plus a per-client token-bucket limiter with `429` + `Retry-After`.
+- **API key authentication & rate limiting** — constant-time comparison for `Authorization: Bearer` and `X-API-Key`, plus a per-client token-bucket limiter with `429` + `Retry-After`.
 - **Device guard** — new inference is rejected with `503` when the phone is overheating (default: 45 °C / Android thermal status critical) or low on battery (default: below 15% while not charging).
 - **Zero-download diagnostic engine** — `pocketllm-diagnostic:latest` is always installed. It is a deterministic, *simulated* model (not a neural network) that exercises streaming, cancellation, stop sequences, JSON mode, thinking mode, embeddings, and System One decisions before you download a single byte.
 
@@ -109,10 +109,9 @@ The budget is enforced inside the native decode loop. With thinking disabled, th
 ### Built to stay alive on Android
 
 - Foreground service (`specialUse` + `dataSync`) with `START_STICKY` and a live status notification carrying **Stop Server** and **Free RAM** actions.
-- `PARTIAL_WAKE_LOCK` renewed by a 15-minute watchdog, plus a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock and a multicast lock for mDNS.
+- `PARTIAL_WAKE_LOCK` renewed by a 15-minute watchdog, plus a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock.
 - **HTTP server watchdog** — every 5 seconds the service checks server state and every 15 seconds probes the actual TCP port (`127.0.0.1` / `::1` / the bound host). If the listener dies, the Ktor server is rebound in place while the loaded model and inference scheduler stay untouched (15-second cooldown to prevent restart storms).
 - **Long-lived idle connections** — the Ktor CIO connection idle timeout is 3,600 seconds, so occasional clients do not mistake a closed keep-alive for a dead server.
-- mDNS advertisement as `_ollama._tcp` and `_pocketllm._tcp` so Ollama-aware clients can find the phone on the LAN.
 - Battery-optimization exemption prompt on the Dashboard and in Settings.
 
 ### Optional Shizuku Turbo
@@ -126,11 +125,11 @@ The app is fully functional without Shizuku; everything below activates only whe
 | Pre-load RAM reclaim | `am kill-all` before loading a large GGUF, or on demand from the UI / notification — **kills other apps' background processes**, so Settings and the Dashboard show a warning banner and manual runs ask for confirmation |
 | Fixed Performance Mode *(experimental)* | `cmd power set-fixed-performance-mode-enabled true`, automatically restored when the server stops |
 
-### Networking — LAN, Tailscale, VPN
+### Networking and upgrade notes
 
-- Detects LAN addresses plus **Tailscale** (`100.64.0.0/10` IPv4 and `fd7a:115c:a1e0::/48` IPv6) and private VPN / mesh overlays on `tun*`, `wg*`, `tailscale*`, `zt*` interfaces through both `ConnectivityManager` and `NetworkInterface`.
-- Binding to `0.0.0.0` tries IPv6 dual-stack (`::`) first and falls back to IPv4 automatically.
-- The Dashboard and Settings show LAN, Tailscale, and VPN addresses, let you pick which address to copy or encode as a QR code, and automatically rebind the running server when the host or port changes.
+- The app serves HTTP only on `127.0.0.1`. For network access, use an authenticated encrypted tunnel with both ends bound to loopback. The tunnel must terminate on the phone. Never publish the HTTP listener to a LAN or the internet.
+- The first launch of this build rotates existing API keys and resets legacy LAN, mDNS and wildcard CORS settings. Update clients with the new key from **Settings**. The app displays the key on request and excludes it from copied snippets.
+- This change applies to builds from this source revision. Previously released APKs retain their original network settings.
 
 ### Material 3 Expressive UI
 
@@ -150,7 +149,7 @@ The app is fully functional without Shizuku; everything below activates only whe
 - **17 curated mobile GGUF models** from Hugging Face, grouped into Flagship, Recommended, Ultra-Light, Embedding, and System One tiers (see [Model Catalog](#model-catalog)).
 - **Resumable downloads** — streams to a `.part` file and resumes with HTTP `Range`; pause, resume, or cancel and delete at any time.
 - **Local import** — bring your own `.gguf` via the system file picker (validated against the `GGUF` magic header).
-- **Direct URL pulls** — `POST /api/pull` also accepts a direct link to a `.gguf` file.
+- **Direct URL pulls** — `POST /api/pull` also accepts an HTTPS Hugging Face `resolve` link to a `.gguf` file.
 - **Context tuning** — 1K–32K presets, a 512–32768 slider (256-token snap), and a 256–131072 numeric input with Apply in Settings.
 
 ---
@@ -176,9 +175,9 @@ The app is fully functional without Shizuku; everything below activates only whe
 │     libggml-cpu-*.so (ISA variants) + libggml-vulkan.so (optional)    │
 └───────────────────────────────────────────────────────────────────────┘
                                ▲
-                  HTTP :11434  │  LAN / Tailscale / VPN / localhost
+                  HTTP :11434  │  localhost / authenticated encrypted tunnel
                                ▼
-          curl · ollama CLI · OpenAI SDKs · Open WebUI · agents
+          curl · OpenAI SDKs · Open WebUI · agents
 ```
 
 ---
@@ -188,7 +187,7 @@ The app is fully functional without Shizuku; everything below activates only whe
 - **Android 8.0+ (API 26)**; compiled against API 37, targeting API 36.
 - **arm64-v8a** device for the prebuilt release APK. Building with `-PincludeX86=true` also bundles x86_64 (for emulators).
 - **Vulkan 1.1 (Android 10 / API 29+)** for GPU acceleration — optional; everything runs on CPU without it.
-- A **Wi-Fi LAN**, **Tailscale**, or **VPN** shared with your client, or bind to `127.0.0.1` in Settings if only apps on the phone should connect.
+- For remote access, an authenticated encrypted tunnel to the phone.
 - Enough RAM and storage for the model you choose — see the [Model Catalog](#model-catalog).
 
 ---
@@ -207,24 +206,26 @@ adb install -r PhoneLLMAPI-v2.5.1-arm64-release.apk
 
 ### 2. Start the server
 
-Open **PhoneLLMAPI** → **Home** → **Start server**. The server listens on `0.0.0.0:11434` by default. The Dashboard shows the LAN, Tailscale, and VPN URLs, a QR code for quick client setup, the current model, and live telemetry.
+Open **PhoneLLMAPI** → **Home** → **Start server**. The app listens on `127.0.0.1:11434`.
 
-### 3. Smoke-test from your computer
+### 3. Smoke-test the local endpoint
 
-Replace `192.168.0.10` with the address shown on the Dashboard:
+On the phone, or on a client with a secure local forward to the phone’s loopback port, enter the key shown in Settings when prompted.
 
 ```bash
-PHONE=http://192.168.0.10:11434
+PHONE=http://127.0.0.1:11434
+read -rs -p "API key: " PHONE_LLM_API_KEY
+export PHONE_LLM_API_KEY
 
 curl -s "$PHONE/"          # -> Ollama is running
 curl -s "$PHONE/health"    # -> JSON health snapshot
-curl -s "$PHONE/api/tags"  # -> installed models
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/api/tags"  # -> installed models
 ```
 
 No model downloaded yet? The generation, embedding, and System One endpoints work immediately with the built-in diagnostic model (`stream` defaults to `true`, so pass `false` for a single JSON response):
 
 ```bash
-curl -s "$PHONE/api/chat" -d '{
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/api/chat" -d '{
   "model": "pocketllm-diagnostic:latest",
   "messages": [{"role": "user", "content": "Hello!"}],
   "stream": false
@@ -238,13 +239,13 @@ It answers deterministically with `[diagnostic-local] pocketllm-diagnostic:lates
 Pick a model in the app (**Models** tab → Download), or pull a catalog tag over HTTP:
 
 ```bash
-curl -s "$PHONE/api/pull" -d '{"model": "qwen3.5:2b"}'
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/api/pull" -d '{"model": "qwen3.5:2b"}'
 ```
 
 Then chat with it:
 
 ```bash
-curl -s "$PHONE/api/chat" -d '{
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/api/chat" -d '{
   "model": "qwen3.5:2b",
   "messages": [{"role": "user", "content": "Explain KV caching in one sentence."}],
   "stream": false
@@ -253,16 +254,10 @@ curl -s "$PHONE/api/chat" -d '{
 
 ### 5. Connect your existing tools
 
-**Ollama CLI**
-
-```bash
-OLLAMA_HOST=http://192.168.0.10:11434 ollama run qwen3.5:2b
-```
-
 **OpenAI-compatible `curl`** (SSE streaming with final usage chunk)
 
 ```bash
-curl -s "$PHONE/v1/chat/completions" \
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "qwen3.5:2b",
@@ -272,13 +267,13 @@ curl -s "$PHONE/v1/chat/completions" \
   }'
 ```
 
-**Python (OpenAI SDK)** — point any OpenAI-compatible client at `http://<phone-ip>:11434/v1`
+**Python (OpenAI SDK)** — point any OpenAI-compatible client at `http://127.0.0.1:11434/v1`
 
 ```python
+import os
 from openai import OpenAI
 
-# api_key is only enforced when "Require Bearer API Key" is enabled in Settings.
-client = OpenAI(base_url="http://192.168.0.10:11434/v1", api_key="sk-pocket-…")
+client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key=os.environ["PHONE_LLM_API_KEY"])
 reply = client.chat.completions.create(
     model="qwen3.5:2b",
     messages=[{"role": "user", "content": "Hello from Python!"}],
@@ -290,7 +285,7 @@ print(reply.choices[0].message.content)
 
 ```bash
 # Thinking effort (Ollama style) — or reasoning_effort / enable_thinking / thinking_budget on /v1/*
-curl -s "$PHONE/api/chat" -d '{
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/api/chat" -d '{
   "model": "qwen3.5:2b",
   "think": "low",
   "messages": [{"role": "user", "content": "Is 91 prime? Think briefly."}],
@@ -298,7 +293,7 @@ curl -s "$PHONE/api/chat" -d '{
 }'
 
 # System One single-pass decision
-curl -s "$PHONE/v1/systemone" -H "Content-Type: application/json" -d '{
+curl -s -H "Authorization: Bearer $PHONE_LLM_API_KEY" "$PHONE/v1/systemone" -H "Content-Type: application/json" -d '{
   "model": "julia-1",
   "state": "The phone battery is at 12% and not charging.",
   "questions": {
@@ -311,16 +306,13 @@ curl -s "$PHONE/v1/systemone" -H "Content-Type: application/json" -d '{
 }'
 ```
 
-### 7. Optional: require an API key
+### 7. Authentication and limits
 
-Authentication is **off by default**. Turn on **Settings → Network · API · Security → Require Bearer API Key** to protect every `/api/*` and `/v1/*` route (the `/`, `/health`, and `/v1/health` probes stay open).
-
-A key of the form `sk-pocket-<32 hex characters>` is generated at first launch; copy it or regenerate it in the app. Send it either way:
-
-```bash
-curl -H "Authorization: Bearer sk-pocket-…" "$PHONE/api/tags"
-curl -H "X-API-Key: sk-pocket-…"            "$PHONE/api/tags"
-```
+- Send `Authorization: Bearer <key>` or `X-API-Key: <key>`. Only `/` and minimal liveness probes are public. Regenerating the key in **Settings** revokes the old key.
+- Body limits are 256 KiB for generation and decisions, 64 KiB for embedding requests, and 8 KiB for model metadata, pull and delete. Larger bodies receive HTTP 413.
+- Embedding batches accept 1–32 strings, 8 KiB per item, 32 KiB in total and up to 65,536 output values. Split larger jobs into batches.
+- Set `num_ctx` and `num_batch` on the phone. Conflicting request overrides return HTTP 400 before model changes.
+- Model transfers run one at a time. The default storage limits are 8 GiB per model and 24 GiB total, with 1 GiB kept free. Only explicit pause preserves a partial download. Pull a catalog tag or use an HTTPS Hugging Face `resolve` URL.
 
 ---
 
@@ -332,7 +324,7 @@ curl -H "X-API-Key: sk-pocket-…"            "$PHONE/api/tags"
 |---|---|---|
 | `GET` | `/` | Liveness — returns `Ollama is running` |
 | `HEAD` | `/` | Liveness — `200 OK` |
-| `GET` | `/health`, `/v1/health` | JSON health: status, version, loaded model, KV token count, installed models, device-guard state |
+| `GET` | `/health`, `/v1/health` | Public liveness only. Send a valid key for version, model, cache and device details. |
 | `GET` | `/api/version` | Server version string |
 | `GET` | `/api/tags` | Installed models |
 | `GET` | `/api/ps` | Currently loaded model, context length, expiry |
@@ -342,7 +334,7 @@ curl -H "X-API-Key: sk-pocket-…"            "$PHONE/api/tags"
 | `POST` | `/api/systemone` | System One decisions (`choice`, `score`, `noul`) — alias of `/v1/systemone` |
 | `POST` | `/api/embed` | Embeddings for a string or batch of strings (`input`) |
 | `POST` | `/api/embeddings` | Legacy embeddings (`prompt`) |
-| `POST` | `/api/pull` | Download a catalog model by tag or a direct `.gguf` URL |
+| `POST` | `/api/pull` | Download a catalog model by tag or a Hugging Face HTTPS `resolve` URL for a `.gguf` file |
 | `DELETE` | `/api/delete` | Delete an installed model |
 
 ### OpenAI-compatible endpoints
@@ -407,7 +399,7 @@ Both APIs share the same model list, scheduler, thinking controls, and device gu
 | Code | Meaning |
 |---|---|
 | `400` | Invalid JSON payload or argument, or a System One model called on a chat/completion endpoint |
-| `401` | Missing or invalid API key (only when auth is enabled) |
+| `401` | Missing or invalid API key |
 | `404` | Model not found (strict ID match; no family fallback) |
 | `429` | Rate limit exceeded, or inference queue is full (`Retry-After` set) |
 | `500` | Model failed to load, or unexpected server error |
@@ -462,12 +454,12 @@ All settings live in **Settings** and persist across restarts.
 
 | Setting | Default |
 |---|---|
-| Bind host | `0.0.0.0` (LAN + Tailscale / VPN); `127.0.0.1` available |
+| Bind host | `127.0.0.1` only |
 | Port | `11434` |
-| Require Bearer API key | Off |
+| Require Bearer API key | On |
 | OpenAI `/v1/*` compatibility | On |
-| CORS | Allow all origins (`*`) |
-| mDNS discovery | On (`_ollama._tcp`, `_pocketllm._tcp`) |
+| CORS | Off |
+| mDNS discovery | Off |
 | Rate limit | 120 requests / min per client (`0` = unlimited) |
 | Max inference queue | 8 waiting requests |
 | Default keep-alive | 5 minutes (`-1` = forever, `0` = unload immediately) |
@@ -602,9 +594,8 @@ PhoneLLMAPI/
 
 ## Security Notes
 
-- **The embedded server speaks plain HTTP** (cleartext) on your local network — there is no TLS. Use it on trusted Wi-Fi or a private overlay network (Traffic over Tailscale is encrypted by Tailscale itself), or bind to `127.0.0.1` for on-device-only access. Do not expose port `11434` to the internet.
-- **Authentication is opt-in.** Enable *Require Bearer API Key* before using the server on a shared network. Keys are compared in constant time, and a failed request gets `401` with `WWW-Authenticate: Bearer realm="pocketllm"`.
-- **Inference is fully on-device.** The only outbound network requests the app makes are GGUF downloads from the curated Hugging Face catalog or a direct URL you supply.
+- **Loopback HTTP only.** Use an authenticated encrypted tunnel for remote clients. The app requires an API key for all operations. Keep wildcard CORS disabled unless you trust every browser origin.
+- **Inference is fully on-device.** The only outbound network requests the app makes are GGUF downloads from the curated Hugging Face catalog or approved Hugging Face URLs.
 - **Shizuku `am kill-all` is powerful.** It terminates other apps' background processes to free RAM for a large model; the app warns before you enable or trigger it.
 - **The diagnostic model is not a real LLM.** It returns deterministic, simulated output and is intended only for testing the API pipeline.
 

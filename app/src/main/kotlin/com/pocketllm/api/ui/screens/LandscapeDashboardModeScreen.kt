@@ -101,11 +101,6 @@ fun LandscapeDashboardModeScreen(
     val selectedDescriptor = loaded?.descriptor ?: state.installedModels.firstOrNull {
         it.id.equals(state.settings.selectedModelId, ignoreCase = true)
     }
-    val tailscaleUrl = state.networkInfo.tailscaleIp
-        ?.takeIf { it.isNotBlank() }
-        ?.let { "http://$it:${state.settings.port}" }
-        ?.takeIf { it != baseUrl }
-
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -120,7 +115,6 @@ fun LandscapeDashboardModeScreen(
             DashboardModeHeader(
                 state = state,
                 baseUrl = baseUrl,
-                tailscaleUrl = tailscaleUrl,
                 isRunning = isRunning,
                 compact = compact,
                 onExitDashboardMode = onExitDashboardMode,
@@ -142,7 +136,6 @@ fun LandscapeDashboardModeScreen(
                         compact = false,
                         veryCompact = false,
                         baseUrl = baseUrl,
-                        tailscaleUrl = tailscaleUrl,
                         showConnectionDetails = true,
                         modifier = Modifier
                             .weight(0.38f)
@@ -186,7 +179,6 @@ fun LandscapeDashboardModeScreen(
                             compact = compact,
                             veryCompact = veryCompact,
                             baseUrl = baseUrl,
-                            tailscaleUrl = tailscaleUrl,
                             showConnectionDetails = false,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -218,7 +210,6 @@ fun LandscapeDashboardModeScreen(
 private fun DashboardModeHeader(
     state: DashboardUiState,
     baseUrl: String,
-    tailscaleUrl: String?,
     isRunning: Boolean,
     compact: Boolean,
     onExitDashboardMode: () -> Unit,
@@ -273,7 +264,7 @@ private fun DashboardModeHeader(
                 )
             }
             Text(
-                text = if (tailscaleUrl != null) "$baseUrl  ·  TS $tailscaleUrl" else baseUrl,
+                text = baseUrl,
                 style = PocketMonoStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -313,7 +304,6 @@ private fun ModelPanel(
     compact: Boolean,
     veryCompact: Boolean,
     baseUrl: String,
-    tailscaleUrl: String?,
     showConnectionDetails: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -452,15 +442,6 @@ private fun ModelPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (tailscaleUrl != null) {
-                        Text(
-                            text = "TS $tailscaleUrl",
-                            style = PocketMonoStyle.copy(fontSize = 11.sp),
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                     Text(
                         text = state.nativeBackendInfo,
                         style = PocketMonoStyle.copy(fontSize = 10.sp),

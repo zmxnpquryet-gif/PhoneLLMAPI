@@ -69,7 +69,7 @@
 
     <!-- Dashboard Screen -->
     <string name="dashboard_qr_title">LAN Quick Connect QR</string>
-    <string name="dashboard_qr_desc">Connect from a PC or client on the same Wi-Fi using this Ollama host or OpenAI Base URL (%1$s/v1).</string>
+    <string name="dashboard_qr_desc">Local access only. Use an authenticated encrypted tunnel for remote connections to %1$s/v1.</string>
     <string name="dashboard_copy_url">Copy URL</string>
     <string name="dashboard_badge_live">LIVE · :%1$d</string>
     <string name="dashboard_badge_starting">Starting</string>
@@ -110,7 +110,7 @@
     <string name="dashboard_shizuku_reclaim_desc">Trim cached background apps before loading large GGUF models (am kill-all)</string>
     <string name="dashboard_btn_reclaim_ram">Free RAM</string>
     <string name="dashboard_snippets_title">Quick Client Snippets</string>
-    <string name="dashboard_snippets_subtitle">Call this phone directly from your PC, laptop, or agent via Ollama / OpenAI API</string>
+    <string name="dashboard_snippets_subtitle">Set PHONE_LLM_API_KEY on the client using the key shown in Settings.</string>
 
     <!-- Models Screen -->
     <string name="models_hub_title">GGUF Model Hub</string>
@@ -268,7 +268,7 @@
     <string name="settings_shizuku_btn_reclaim">Free Background RAM Now (am kill-all)</string>
 
     <string name="settings_network_title">Network · API · Security</string>
-    <string name="settings_network_subtitle">Default port 11434 (Ollama standard) · LAN/local binding and API key auth</string>
+    <string name="settings_network_subtitle">HTTP on 127.0.0.1 only. An API key is required. For remote access use an authenticated encrypted tunnel.</string>
     <string name="settings_bind_host">Bind Host</string>
     <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (Local only)</string>

@@ -150,6 +150,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * because a generation can legitimately stay silent between tokens for a long time.
      */
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .proxy(java.net.Proxy.NO_PROXY)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(5, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -504,7 +507,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         container.settingsRepository.update(transform)
         val updated = container.settingsRepository.settings.value
         applyRuntimeConfig(updated)
-        val bindChanged = previous.host != updated.host || previous.port != updated.port
+        // The CORS plugin is installed per server instance.
+        val bindChanged = previous.host != updated.host || previous.port != updated.port ||
+            previous.allowCorsAll != updated.allowCorsAll
         if (bindChanged && _uiState.value.serverState is ServerState.Running) {
             LlmServerForegroundService.restartServer(app)
         }

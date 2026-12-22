@@ -24,14 +24,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -69,13 +67,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,9 +94,6 @@ import com.pocketllm.api.data.UiStyle
 import com.pocketllm.api.server.ServerState
 import com.pocketllm.api.shizuku.ShizukuAvailability
 import com.pocketllm.api.system.ClientSnippetGenerator
-import com.pocketllm.api.system.NetworkAddressEntry
-import com.pocketllm.api.system.NetworkAddressKind
-import com.pocketllm.api.system.NetworkAddressResolver
 import com.pocketllm.api.system.QrCodeGenerator
 import com.pocketllm.api.system.QrMatrix
 import com.pocketllm.api.ui.DashboardUiState
@@ -127,7 +122,6 @@ import java.util.Locale
 fun DashboardScreen(
     state: DashboardUiState,
     baseUrl: String,
-    overlayEndpoints: List<Pair<NetworkAddressEntry, String>> = emptyList(),
     onToggleServer: () -> Unit,
     onCopyText: (String) -> Unit,
     onSelectModel: (String) -> Unit,
@@ -141,19 +135,6 @@ fun DashboardScreen(
     var showQrDialog by remember { mutableStateOf(false) }
     var showReclaimConfirm by remember { mutableStateOf(false) }
     var selectedSnippetIdx by rememberSaveable { mutableIntStateOf(0) }
-    var selectedEndpointOverride by rememberSaveable { mutableStateOf<String?>(null) }
-
-    val extraEndpoints = remember(baseUrl, overlayEndpoints) {
-        overlayEndpoints.filter { (_, url) -> url != baseUrl }
-    }
-    val effectiveUrl = remember(baseUrl, extraEndpoints, selectedEndpointOverride) {
-        val override = selectedEndpointOverride
-        if (override != null && (override == baseUrl || extraEndpoints.any { it.second == override })) {
-            override
-        } else {
-            baseUrl
-        }
-    }
 
     val realModels = remember(state.installedModels) {
         state.installedModels.filterNot { it.isBuiltInDiagnostic }
@@ -164,7 +145,6 @@ fun DashboardScreen(
             ?: realModels.firstOrNull { it.id.equals(state.settings.selectedModelId, ignoreCase = true) }?.id
     }
     val snippetModelId = selectedRealModelId ?: realModels.firstOrNull()?.id ?: "qwen3.5:4b"
-    val apiKeyForSnippet = if (state.settings.requireAuth) state.settings.apiKey else null
 
     if (showQrDialog) {
         AlertDialog(
@@ -183,28 +163,28 @@ fun DashboardScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    key(effectiveUrl) {
+                    key(baseUrl) {
                         val matrix by produceState<QrMatrix?>(null) {
-                            value = withContext(Dispatchers.Default) { QrCodeGenerator.generate(effectiveUrl) }
+                            value = withContext(Dispatchers.Default) { QrCodeGenerator.generate(baseUrl) }
                         }
                         Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
                             matrix?.let { QrCodeCanvas(it, Modifier.fillMaxWidth()) } ?: ContainedLoadingIndicator()
                         }
                     }
                     Text(
-                        text = effectiveUrl,
+                        text = baseUrl,
                         style = PocketMonoStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = stringResource(R.string.dashboard_qr_desc, effectiveUrl),
+                        text = stringResource(R.string.dashboard_qr_desc, baseUrl),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },
             confirmButton = {
-                FilledTonalButton(onClick = { onCopyText(effectiveUrl) }) {
+                FilledTonalButton(onClick = { onCopyText(baseUrl) }) {
                     Text(stringResource(R.string.dashboard_copy_url))
                 }
             },
@@ -251,7 +231,7 @@ fun DashboardScreen(
             val auth = stringResource(R.string.dashboard_pill_bearer_auth)
             val layers = state.loadedModel?.config?.gpuLayers
             val capabilities = remember(
-                state.settings, layers, state.networkInfo.tailscaleIp, state.mdnsActive,
+                state.settings, layers, state.mdnsActive,
                 state.wakeLockStatus.cpuWakeLockHeld, state.wakeLockStatus.wifiLockHeld, wifi, auth,
             ) {
                 buildList {
@@ -266,7 +246,6 @@ fun DashboardScreen(
                             else -> "CPU (GPU off)"
                         })
                     }
-                    if (state.networkInfo.tailscaleIp != null) add("Tailscale")
                     if (state.mdnsActive) add("mDNS _ollama._tcp")
                     if (state.wakeLockStatus.cpuWakeLockHeld) add("CPU WakeLock")
                     if (state.wakeLockStatus.wifiLockHeld) add(wifi)
@@ -276,11 +255,7 @@ fun DashboardScreen(
             ServerPanel(
                 server = state.serverState,
                 baseUrl = baseUrl,
-                effectiveUrl = effectiveUrl,
-                endpoints = extraEndpoints,
-                host = state.settings.host,
                 capabilities = capabilities,
-                onEndpoint = { selectedEndpointOverride = it },
                 onToggle = onToggleServer,
                 onCopy = onCopyText,
                 onQr = { showQrDialog = true },
@@ -574,7 +549,7 @@ fun DashboardScreen(
             }
         }
 
-        // 7. Quick Client Snippets (Ollama CLI / cURL / Python Ollama / OpenAI SDK)
+        // 7. Quick Client Snippets (cURL / Python Ollama / OpenAI SDK)
         item {
             ExpressiveSectionHeader(
                 title = stringResource(R.string.dashboard_snippets_title),
@@ -584,20 +559,20 @@ fun DashboardScreen(
 
         item {
             val snippetTabs = remember { listOf(
-                "Ollama CLI",
+                "cURL (OpenAI)",
                 "cURL (/api/chat)",
                 "Python Ollama",
                 "OpenAI SDK",
                 "System One",
             ) }
             val decisionSnippetModel = realModels.firstOrNull { it.isDecisionModel }?.id ?: "d1:3b"
-            val snippetCode = remember(selectedSnippetIdx, effectiveUrl, snippetModelId, apiKeyForSnippet, decisionSnippetModel) {
+            val snippetCode = remember(selectedSnippetIdx, baseUrl, snippetModelId, decisionSnippetModel) {
                 when (selectedSnippetIdx) {
-                    0 -> ClientSnippetGenerator.ollamaCli(effectiveUrl, snippetModelId)
-                    1 -> ClientSnippetGenerator.curlOllamaChat(effectiveUrl, snippetModelId, apiKeyForSnippet)
-                    2 -> ClientSnippetGenerator.pythonOllama(effectiveUrl, snippetModelId, apiKeyForSnippet)
-                    3 -> ClientSnippetGenerator.pythonOpenAi(effectiveUrl, snippetModelId, apiKeyForSnippet)
-                    else -> ClientSnippetGenerator.curlSystemOne(effectiveUrl, decisionSnippetModel, apiKeyForSnippet)
+                    0 -> ClientSnippetGenerator.curlOpenAiChat(baseUrl, snippetModelId)
+                    1 -> ClientSnippetGenerator.curlOllamaChat(baseUrl, snippetModelId)
+                    2 -> ClientSnippetGenerator.pythonOllama(baseUrl, snippetModelId)
+                    3 -> ClientSnippetGenerator.pythonOpenAi(baseUrl, snippetModelId)
+                    else -> ClientSnippetGenerator.curlSystemOne(baseUrl, decisionSnippetModel)
                 }
             }
 
@@ -620,11 +595,7 @@ fun DashboardScreen(
 private fun ServerPanel(
     server: ServerState,
     baseUrl: String,
-    effectiveUrl: String,
-    endpoints: List<Pair<NetworkAddressEntry, String>>,
-    host: String,
     capabilities: List<String>,
-    onEndpoint: (String?) -> Unit,
     onToggle: () -> Unit,
     onCopy: (String) -> Unit,
     onQr: () -> Unit,
@@ -693,7 +664,7 @@ private fun ServerPanel(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(title, style = MaterialTheme.typography.headlineSmall)
-                        Text(effectiveUrl, style = PocketMonoStyle)
+                        Text(baseUrl, style = PocketMonoStyle)
                     }
                     Box(
                         modifier = Modifier.size(66.dp)
@@ -722,9 +693,7 @@ private fun ServerPanel(
                     color = if (miuix) colors.error else foreground,
                 )
             }
-            if (endpoints.isNotEmpty()) {
-                EndpointSelector(baseUrl, effectiveUrl, host, endpoints, onEndpoint, onCopy)
-            }
+            Text(stringResource(R.string.settings_network_subtitle), style = MaterialTheme.typography.bodySmall)
 
             if (miuix) {
                 Row(
@@ -734,8 +703,8 @@ private fun ServerPanel(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(effectiveUrl, style = PocketMonoStyle, modifier = Modifier.weight(1f))
-                    ServerAddressActions(onCopy = { onCopy(effectiveUrl) }, onQr = onQr)
+                    Text(baseUrl, style = PocketMonoStyle, modifier = Modifier.weight(1f))
+                    ServerAddressActions(onCopy = { onCopy(baseUrl) }, onQr = onQr)
                 }
                 val buttonColor = if (canStop) colors.error else colors.primary
                 val textColor = if (canStop) colors.onError else colors.onPrimary
@@ -794,7 +763,7 @@ private fun ServerPanel(
                         Spacer(Modifier.width(4.dp))
                         Text(toggleLabel, style = MaterialTheme.typography.labelLargeEmphasized, textAlign = TextAlign.Center)
                     }
-                    ServerAddressActions(onCopy = { onCopy(effectiveUrl) }, onQr = onQr)
+                    ServerAddressActions(onCopy = { onCopy(baseUrl) }, onQr = onQr)
                 }
             }
         }
@@ -859,62 +828,5 @@ private fun ServerAddressActions(onCopy: () -> Unit, onQr: () -> Unit) {
         colors = buttonColors,
     ) {
         Icon(Icons.Rounded.QrCode2, stringResource(R.string.cd_qr_code))
-    }
-}
-
-@Composable
-private fun EndpointSelector(
-    baseUrl: String,
-    effectiveUrl: String,
-    host: String,
-    endpoints: List<Pair<NetworkAddressEntry, String>>,
-    onEndpoint: (String?) -> Unit,
-    onCopy: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // A visible base address lets users return to LAN after selecting a VPN.
-        EndpointRow(stringResource(R.string.dashboard_endpoint_lan), baseUrl, effectiveUrl == baseUrl, { onEndpoint(null) }, onCopy)
-        endpoints.forEach { (entry, url) ->
-            val label = when (entry.kind) {
-                NetworkAddressKind.TAILSCALE -> stringResource(R.string.dashboard_endpoint_tailscale)
-                NetworkAddressKind.VPN_PRIVATE -> stringResource(R.string.dashboard_endpoint_vpn, entry.interfaceName)
-                NetworkAddressKind.LAN -> stringResource(R.string.dashboard_endpoint_lan)
-            }
-            EndpointRow(label, url, effectiveUrl == url, { onEndpoint(url) }, onCopy)
-        }
-        if (!NetworkAddressResolver.isWildcardHost(host)) {
-            Text(stringResource(R.string.dashboard_endpoint_bind_all_hint), style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun EndpointRow(label: String, url: String, selected: Boolean, onSelect: () -> Unit, onCopy: (String) -> Unit) {
-    val foreground = LocalContentColor.current
-    val miuix = LocalUiStyle.current == UiStyle.MIUIX
-    val colors = MaterialTheme.colorScheme
-    val background = when {
-        !miuix -> foreground.copy(alpha = if (selected) 0.21f else 0.08f)
-        selected -> colors.primaryContainer
-        else -> colors.surfaceContainer
-    }
-    val content = if (miuix && selected) colors.onPrimaryContainer else foreground
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(background),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f).selectable(selected, onClick = onSelect)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = content)
-            Text(url, style = PocketMonoStyle, color = content)
-        }
-        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp), tint = content)
-        IconButton(onClick = { onCopy(url) }) {
-            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_url), Modifier.size(18.dp), tint = content)
-        }
     }
 }

@@ -27,10 +27,10 @@ enum class UiStyle {
  * objects (WakeLock status, loaded model, live tok/s, ...) are intentionally not part of this
  * data class.
  *
- * @property host bind address. `0.0.0.0` exposes the server on all interfaces (LAN + loopback).
+ * @property host HTTP loopback bind address.
  * @property port TCP port of the Ollama/OpenAI compatible HTTP API.
  * @property requireAuth when true requests must present [apiKey] as Bearer / X-API-Key.
- * @property apiKey generated as `sk-pocket-<32 hex>` on first launch, editable in the UI.
+ * @property apiKey generated as `sk-pocket-<32 hex>` on first launch, viewable and rotatable in the UI.
  * @property allowOpenAiCompat expose `/v1/chat/completions` and friends in addition to Ollama routes.
  * @property allowCorsAll answer every origin with `Access-Control-Allow-Origin: *`.
  * @property enableMdns advertise `_ollama._tcp` / PocketLLM over mDNS on the LAN.
@@ -66,13 +66,13 @@ enum class UiStyle {
  * system language.
  */
 data class AppSettings(
-    val host: String = "0.0.0.0",
+    val host: String = "127.0.0.1",
     val port: Int = 11434,
-    val requireAuth: Boolean = false,
+    val requireAuth: Boolean = true,
     val apiKey: String = "",
     val allowOpenAiCompat: Boolean = true,
-    val allowCorsAll: Boolean = true,
-    val enableMdns: Boolean = true,
+    val allowCorsAll: Boolean = false,
+    val enableMdns: Boolean = false,
     val maxQueueSize: Int = 8,
     val rateLimitRpm: Int = 120,
     val defaultKeepAliveMinutes: Int = 5, // -1 = forever, 0 = immediate unload
@@ -276,23 +276,20 @@ class SettingsRepository(context: Context) {
 
     private fun loadInitialSettings(): AppSettings {
         val loaded = readSettings(prefs)
-        if (loaded.apiKey.isNotBlank()) return loaded
+        val upgraded = prefs.getBoolean(KEY_LOOPBACK_MIGRATED, false)
+        if (upgraded && loaded.apiKey.isNotBlank()) return loaded
 
-        // First launch (or a cleared key): mint the initial API key with a CSPRNG and store it
-        // before any caller can observe the settings.
-        val initial = loaded.copy(apiKey = generateApiKey())
+        // Retire any key previously exposed to a plaintext network or clipboard exactly once.
+        val initial = loaded.copy(apiKey = generateApiKey(), allowCorsAll = upgraded && loaded.allowCorsAll)
         persist(initial)
         return initial
     }
 
     private fun readSettings(p: SharedPreferences): AppSettings = AppSettings(
-        host = p.getString(KEY_HOST, AppSettings().host) ?: AppSettings().host,
         port = p.getInt(KEY_PORT, AppSettings().port),
-        requireAuth = p.getBoolean(KEY_REQUIRE_AUTH, AppSettings().requireAuth),
         apiKey = p.getString(KEY_API_KEY, AppSettings().apiKey) ?: "",
         allowOpenAiCompat = p.getBoolean(KEY_ALLOW_OPENAI_COMPAT, AppSettings().allowOpenAiCompat),
         allowCorsAll = p.getBoolean(KEY_ALLOW_CORS_ALL, AppSettings().allowCorsAll),
-        enableMdns = p.getBoolean(KEY_ENABLE_MDNS, AppSettings().enableMdns),
         maxQueueSize = p.getInt(KEY_MAX_QUEUE_SIZE, AppSettings().maxQueueSize),
         rateLimitRpm = p.getInt(KEY_RATE_LIMIT_RPM, AppSettings().rateLimitRpm),
         defaultKeepAliveMinutes = p.getInt(KEY_DEFAULT_KEEP_ALIVE_MINUTES, AppSettings().defaultKeepAliveMinutes),
@@ -343,6 +340,7 @@ class SettingsRepository(context: Context) {
     /** Writes every field. Using one editor keeps the on-disk snapshot internally consistent. */
     private fun persist(s: AppSettings) {
         prefs.edit()
+            .putBoolean(KEY_LOOPBACK_MIGRATED, true)
             .putString(KEY_HOST, s.host)
             .putInt(KEY_PORT, s.port)
             .putBoolean(KEY_REQUIRE_AUTH, s.requireAuth)
@@ -414,6 +412,7 @@ class SettingsRepository(context: Context) {
         const val API_KEY_BYTES = 16 // 16 bytes -> 32 hex characters
         val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
+        const val KEY_LOOPBACK_MIGRATED = "loopback_migrated"
         const val KEY_HOST = "host"
         const val KEY_PORT = "port"
         const val KEY_REQUIRE_AUTH = "require_auth"
