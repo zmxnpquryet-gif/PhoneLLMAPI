@@ -13,8 +13,8 @@ android {
         applicationId = "com.pocketllm.api"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.5.1"
+        versionCode = 13
+        versionName = "2.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -47,18 +47,14 @@ android {
                 ?: project.findProperty("pocketllm.key.alias")?.toString()
             val ksKeyPassword = System.getenv("POCKETLLM_KEY_PASSWORD")
                 ?: project.findProperty("pocketllm.key.password")?.toString()
-            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            if (listOf(ksPath, ksPassword, ksAlias, ksKeyPassword).any { !it.isNullOrBlank() }) {
+                require(!ksPath.isNullOrBlank() && file(ksPath).isFile &&
+                    !ksPassword.isNullOrBlank() && !ksAlias.isNullOrBlank() && !ksKeyPassword.isNullOrBlank()
+                ) { "Release signing needs a keystore file, alias and both passwords" }
                 storeFile = file(ksPath)
                 storePassword = ksPassword
                 keyAlias = ksAlias
                 keyPassword = ksKeyPassword
-            } else {
-                // Fallback to local debug keystore if release signing env vars are not provided
-                val debugCfg = signingConfigs.getByName("debug")
-                storeFile = debugCfg.storeFile
-                storePassword = debugCfg.storePassword
-                keyAlias = debugCfg.keyAlias
-                keyPassword = debugCfg.keyPassword
             }
         }
     }
@@ -67,7 +63,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
