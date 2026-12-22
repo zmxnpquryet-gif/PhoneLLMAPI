@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -81,6 +80,11 @@ class ModelLifecycleManager(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val diagnosticTokenDelayMs: Long = 10L,
 ) {
+    /** Apply server queue changes to the same slot used for local inference. */
+    fun updateQueueLimits(maxQueueSize: Int, queueTimeoutMs: Long) {
+        scheduler.updateLimits(maxQueueSize, queueTimeoutMs)
+    }
+
     private val loadMutex = Mutex()
 
     private val stateLock = Any()
@@ -267,15 +271,7 @@ class ModelLifecycleManager(
                 _loadedModel.value = null
                 previous
             }
-            if (engineToUnload != null) {
-                try {
-                    engineToUnload.unloadModel()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // Best effort: the engine is being replaced regardless.
-                }
-            }
+            if (engineToUnload != null) releaseEngineBestEffort(engineToUnload)
 
             preLoadHook?.let { hook ->
                 try {
@@ -441,8 +437,7 @@ class ModelLifecycleManager(
                     outcome.engine.generate(request).collect { event -> emit(event) }
                 } finally {
                     currentInferenceEngine.compareAndSet(outcome.engine, null)
-                    val cancelled = !coroutineContext.isActive
-                    finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                    finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
                 }
             }
         }
@@ -485,8 +480,7 @@ class ModelLifecycleManager(
                 outcome.engine.embed(inputs)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
-                val cancelled = !coroutineContext.isActive
-                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
             }
         }
     }
@@ -514,8 +508,7 @@ class ModelLifecycleManager(
                 outcome.engine.evaluateDecision(request)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
-                val cancelled = !coroutineContext.isActive
-                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
             }
         }
     }
@@ -578,18 +571,11 @@ class ModelLifecycleManager(
     private suspend fun finishKeepAliveAfterRequest(
         sequence: Long,
         keepAliveMs: Long,
-        cancelled: Boolean,
     ) {
         if (keepAliveMs <= 0L) {
-            if (cancelled) {
-                // The caller is cancelled, so do the unload from the manager scope: it waits for
-                // the scheduler slot to be released, then unloads only this load generation.
-                scope.launch { unloadFromKeepAliveTimer(sequence) }
-            } else {
-                withContext(NonCancellable) {
-                    unloadIfSequence(sequence)
-                }
-            }
+            // The request still owns the slot. Release its model before another
+            // request can reuse it, even when the collector has been cancelled.
+            withContext(NonCancellable) { unloadIfSequence(sequence) }
         } else {
             // Idle timeout starts when the request finishes (Ollama keep_alive semantics).
             touchKeepAlive(keepAliveMs)
@@ -619,7 +605,7 @@ class ModelLifecycleManager(
                         activeInfo != null && loadSequence == sequence
                     }
                     if (shouldUnload) {
-                        unloadLocked()
+                        unloadLocked(expiringTimer = coroutineContext[Job])
                     }
                 }
             }
@@ -635,9 +621,11 @@ class ModelLifecycleManager(
     }
 
     /** Must be called with [loadMutex] held (or from [shutdown], which is terminal). */
-    private suspend fun unloadLocked() {
+    private suspend fun unloadLocked(expiringTimer: Job? = null) {
         val engine: InferenceEngine? = synchronized(stateLock) {
-            keepAliveJob?.cancel()
+            // A refresh can replace the timer while it waits for the inference slot.
+            if (expiringTimer != null && keepAliveJob !== expiringTimer) return
+            if (expiringTimer == null) keepAliveJob?.cancel()
             keepAliveJob = null
             val previous = activeEngine
             activeEngine = null
@@ -646,15 +634,7 @@ class ModelLifecycleManager(
             _loadedModel.value = null
             previous
         }
-        if (engine != null) {
-            try {
-                engine.unloadModel()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // State is already cleared; surface nothing from a best-effort unload.
-            }
-        }
+        if (engine != null) releaseEngineBestEffort(engine)
     }
 
     /**

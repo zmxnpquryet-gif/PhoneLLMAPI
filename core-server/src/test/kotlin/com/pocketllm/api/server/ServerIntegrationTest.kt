@@ -1,6 +1,9 @@
 package com.pocketllm.api.server
 
 import com.pocketllm.api.engine.DIAGNOSTIC_MODEL_ID
+import com.pocketllm.api.engine.InferenceScheduler
+import com.pocketllm.api.engine.QueueFullException
+import com.pocketllm.api.engine.QueueTimeoutException
 import com.pocketllm.api.engine.ModelDescriptor
 import com.pocketllm.api.engine.ModelLifecycleManager
 import com.pocketllm.api.protocol.ProtocolJson
@@ -36,6 +39,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
@@ -51,6 +55,24 @@ class ServerIntegrationTest {
         llamaBridge = null,
         diagnosticTokenDelayMs = 0L,
     )
+
+    @Test
+    fun `server forwards initial and live queue settings to its inference slot`() = runTest {
+        val scheduler = InferenceScheduler()
+        val lifecycle = ModelLifecycleManager(null, scheduler)
+        val config = ServerConfig(maxQueueSize = 0)
+        val server = LlmApiServer(lifecycle, config)
+        try {
+            scheduler.withInferenceSlot {
+                assertFailsWith<QueueFullException> { lifecycle.unloadCurrent() }
+                server.updateConfig(config.copy(maxQueueSize = 1, queueTimeoutMs = 25))
+                val timeout = assertFailsWith<QueueTimeoutException> { lifecycle.unloadCurrent() }
+                assertEquals(25L, timeout.timeoutMs)
+            }
+        } finally {
+            lifecycle.shutdown()
+        }
+    }
 
     @Test
     fun `Ollama root, version, health, tags, show, ps, preload, and unload endpoints work`() = testApplication {

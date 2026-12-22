@@ -9,8 +9,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -80,43 +81,37 @@ class InferenceScheduler(
         onCancelRunning: () -> Unit = {},
         block: suspend () -> T,
     ): T {
-        val limit = maxQueueSize
-        val ticket = waitingCounter.incrementAndGet()
-        if (ticket > limit) {
-            waitingCounter.decrementAndGet()
-            refreshCounts()
-            _snapshot.update { it.copy(totalRejected = it.totalRejected + 1) }
-            throw QueueFullException(limit)
-        }
-        refreshCounts()
-
-        var holdingSlot = false
-        var queued = true
+        currentCoroutineContext().ensureActive()
+        var holdingSlot = slotMutex.tryLock()
+        var running = false
         var succeeded = false
-
         try {
-            val timeoutMs = queueTimeoutMs
-            if (timeoutMs <= 0L) {
-                holdingSlot = slotMutex.tryLock()
-            } else {
-                withTimeoutOrNull(timeoutMs) {
-                    slotMutex.lock()
-                    holdingSlot = true
+            if (!holdingSlot) {
+                // Only requests that actually wait consume queue capacity.
+                val limit = maxQueueSize
+                val timeoutMs = queueTimeoutMs
+                val ticket = waitingCounter.incrementAndGet()
+                try {
+                    if (ticket > limit) {
+                        _snapshot.update { it.copy(totalRejected = it.totalRejected + 1) }
+                        throw QueueFullException(limit)
+                    }
+                    refreshCounts()
+                    val acquired = withTimeoutOrNull(timeoutMs) {
+                        slotMutex.lock()
+                        holdingSlot = true
+                        true
+                    }
+                    if (acquired != true) {
+                        _snapshot.update { it.copy(totalRejected = it.totalRejected + 1) }
+                        throw QueueTimeoutException(timeoutMs)
+                    }
+                } finally {
+                    waitingCounter.decrementAndGet()
                 }
             }
-
-            if (!holdingSlot) {
-                // The wait timed out (queued still true, so finally releases the waiting ticket).
-                queued = false
-                waitingCounter.decrementAndGet()
-                refreshCounts()
-                _snapshot.update { it.copy(totalRejected = it.totalRejected + 1) }
-                throw QueueTimeoutException(timeoutMs)
-            }
-
-            // Queued -> active transition.
-            queued = false
-            waitingCounter.decrementAndGet()
+            currentCoroutineContext().ensureActive()
+            running = true
             activeCounter.incrementAndGet()
             refreshCounts()
 
@@ -124,7 +119,7 @@ class InferenceScheduler(
             succeeded = true
             return result
         } catch (cancelled: CancellationException) {
-            if (holdingSlot) {
+            if (running) {
                 try {
                     onCancelRunning()
                 } catch (_: Throwable) {
@@ -134,19 +129,9 @@ class InferenceScheduler(
             _snapshot.update { it.copy(totalCancelled = it.totalCancelled + 1) }
             throw cancelled
         } finally {
-            if (queued) {
-                queued = false
-                waitingCounter.decrementAndGet()
-            }
-            if (holdingSlot) {
-                holdingSlot = false
-                activeCounter.decrementAndGet()
-                refreshCounts()
-                slotMutex.unlock()
-            } else if (!queued) {
-                // Timeout / early paths already refreshed, but make the final counters authoritative.
-                refreshCounts()
-            }
+            if (running) activeCounter.decrementAndGet()
+            if (holdingSlot) slotMutex.unlock()
+            refreshCounts()
             if (succeeded) {
                 _snapshot.update { it.copy(totalCompleted = it.totalCompleted + 1) }
             }
