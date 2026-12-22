@@ -469,7 +469,7 @@ internal fun Route.installOpenAiCompatRoutes(
             return@post
         }
 
-        val req = call.decodeWireBody(EmbeddingRequest.serializer())
+        val req = call.decodeWireBody(EmbeddingRequest.serializer(), EMBEDDING_BYTES)
         if (!call.checkDeviceGuard(guard, logStore, "POST", "/v1/embeddings", clientIp, req.model, startedMs, isOpenAi = true)) {
             return@post
         }
@@ -482,7 +482,7 @@ internal fun Route.installOpenAiCompatRoutes(
             model = req.model,
             usage = EmbeddingUsage(promptTokens = out.promptTokens, totalTokens = out.promptTokens),
         )
-        call.respondJson(EmbeddingResponse.serializer(), response)
+        call.respondEmbedding(EmbeddingResponse.serializer(), response)
         logStore.record(
             ApiRequestLog(
                 id = UUID.randomUUID().toString(),

@@ -42,7 +42,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.origin
-import io.ktor.server.request.receiveText
+import io.ktor.server.request.receiveChannel
+import io.ktor.utils.io.readAvailable
+import java.io.ByteArrayOutputStream
+import kotlinx.serialization.json.encodeToStream
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondOutputStream
@@ -85,6 +88,15 @@ internal fun Route.installOllamaRoutes(
 
     suspend fun handleHealth(call: ApplicationCall) {
         val cfg = configProvider()
+        // Liveness is public. Device and model details always need an actual key,
+        // even in a local development configuration with authentication disabled.
+        val key = ApiKeyAuthenticator.verifiedKeyIndex(
+            call.request.headers[HttpHeaders.Authorization], call.request.headers["X-API-Key"], cfg,
+        )
+        if (key == null) {
+            call.respondText("""{"status":"ok"}""", ContentType.Application.Json, HttpStatusCode.OK)
+            return
+        }
         val decision = guard.evaluate()
         val loaded = lifecycle.loadedModel.value
         val installed = lifecycle.installedModels.value
@@ -144,7 +156,7 @@ internal fun Route.installOllamaRoutes(
     }
 
     post("/api/show") {
-        val req = call.decodeWireBody(OllamaShowRequest.serializer())
+        val req = call.decodeWireBody(OllamaShowRequest.serializer(), METADATA_BYTES)
         val modelName = req.resolvedModel()
         if (modelName.isBlank()) {
             call.respondOllamaError(HttpStatusCode.BadRequest, "model is required")
@@ -195,6 +207,7 @@ internal fun Route.installOllamaRoutes(
         val startedMs = System.currentTimeMillis()
         val clientIp = call.request.origin.remoteAddress
         val req = call.decodeWireBody(OllamaGenerateRequest.serializer())
+        val configOverride = req.options.toConfigOverride(lifecycle, req.model)
         val cfg = configProvider()
         val keepAliveMs = resolveKeepAlive(req.keepAlive, cfg.defaultKeepAliveMs)
 
@@ -235,7 +248,7 @@ internal fun Route.installOllamaRoutes(
         // Official Ollama preload convention: empty prompt loads model into memory
         if (req.prompt.isEmpty()) {
             val loadStart = System.nanoTime()
-            lifecycle.ensureLoaded(req.model, configOverride = req.options.toConfigOverride(lifecycle), keepAliveMs = keepAliveMs)
+            lifecycle.ensureLoaded(req.model, configOverride = configOverride, keepAliveMs = keepAliveMs)
             val loadNs = System.nanoTime() - loadStart
             val done = OllamaGenerateResponse(
                 model = req.model,
@@ -263,7 +276,6 @@ internal fun Route.installOllamaRoutes(
         }
 
         val genReq = req.toGenerationRequest(cfg)
-        val configOverride = req.options.toConfigOverride(lifecycle)
 
         if (req.stream) {
             var finalMetrics = GenerationMetrics()
@@ -399,6 +411,7 @@ internal fun Route.installOllamaRoutes(
         val startedMs = System.currentTimeMillis()
         val clientIp = call.request.origin.remoteAddress
         val req = call.decodeWireBody(OllamaChatRequest.serializer())
+        val configOverride = req.options.toConfigOverride(lifecycle, req.model)
         val cfg = configProvider()
         val keepAliveMs = resolveKeepAlive(req.keepAlive, cfg.defaultKeepAliveMs)
 
@@ -427,7 +440,7 @@ internal fun Route.installOllamaRoutes(
         // Official Ollama preload convention: empty messages loads model into memory
         if (req.messages.isEmpty()) {
             val loadStart = System.nanoTime()
-            lifecycle.ensureLoaded(req.model, configOverride = req.options.toConfigOverride(lifecycle), keepAliveMs = keepAliveMs)
+            lifecycle.ensureLoaded(req.model, configOverride = configOverride, keepAliveMs = keepAliveMs)
             val loadNs = System.nanoTime() - loadStart
             val done = OllamaChatResponse(
                 model = req.model,
@@ -443,7 +456,6 @@ internal fun Route.installOllamaRoutes(
         }
 
         val genReq = req.toGenerationRequest(cfg)
-        val configOverride = req.options.toConfigOverride(lifecycle)
 
         if (req.stream) {
             var finalMetrics = GenerationMetrics()
@@ -595,7 +607,7 @@ internal fun Route.installOllamaRoutes(
     post("/api/embed") {
         val startedMs = System.currentTimeMillis()
         val clientIp = call.request.origin.remoteAddress
-        val req = call.decodeWireBody(OllamaEmbedRequest.serializer())
+        val req = call.decodeWireBody(OllamaEmbedRequest.serializer(), EMBEDDING_BYTES)
         if (!call.checkDeviceGuard(guard, logStore, "POST", "/api/embed", clientIp, req.model, startedMs, isOpenAi = false)) {
             return@post
         }
@@ -610,7 +622,7 @@ internal fun Route.installOllamaRoutes(
             loadDuration = lifecycle.lastLoadDurationNs.value,
             promptEvalCount = out.promptTokens,
         )
-        call.respondJson(OllamaEmbedResponse.serializer(), response)
+        call.respondEmbedding(OllamaEmbedResponse.serializer(), response)
         logStore.record(
             ApiRequestLog(
                 id = UUID.randomUUID().toString(),
@@ -629,7 +641,7 @@ internal fun Route.installOllamaRoutes(
     post("/api/embeddings") {
         val startedMs = System.currentTimeMillis()
         val clientIp = call.request.origin.remoteAddress
-        val req = call.decodeWireBody(OllamaLegacyEmbeddingRequest.serializer())
+        val req = call.decodeWireBody(OllamaLegacyEmbeddingRequest.serializer(), EMBEDDING_BYTES)
         if (!call.checkDeviceGuard(guard, logStore, "POST", "/api/embeddings", clientIp, req.model, startedMs, isOpenAi = false)) {
             return@post
         }
@@ -637,7 +649,7 @@ internal fun Route.installOllamaRoutes(
         val keepAliveMs = resolveKeepAlive(req.keepAlive, cfg.defaultKeepAliveMs)
         val out = lifecycle.embed(req.model, listOf(req.prompt), keepAliveMs = keepAliveMs)
         val response = OllamaLegacyEmbeddingResponse(embedding = out.embeddings.firstOrNull().orEmpty())
-        call.respondJson(OllamaLegacyEmbeddingResponse.serializer(), response)
+        call.respondEmbedding(OllamaLegacyEmbeddingResponse.serializer(), response)
         logStore.record(
             ApiRequestLog(
                 id = UUID.randomUUID().toString(),
@@ -659,7 +671,7 @@ internal fun Route.installOllamaRoutes(
             call.respondOllamaError(HttpStatusCode.Forbidden, "model pull is disabled in server settings")
             return@post
         }
-        val req = call.decodeWireBody(OllamaPullRequest.serializer())
+        val req = call.decodeWireBody(OllamaPullRequest.serializer(), METADATA_BYTES)
         val modelName = req.resolvedModel()
         if (modelName.isBlank()) {
             call.respondOllamaError(HttpStatusCode.BadRequest, "model is required")
@@ -695,7 +707,7 @@ internal fun Route.installOllamaRoutes(
     }
 
     delete("/api/delete") {
-        val req = call.decodeWireBody(OllamaDeleteRequest.serializer())
+        val req = call.decodeWireBody(OllamaDeleteRequest.serializer(), METADATA_BYTES)
         val modelName = req.resolvedModel()
         if (modelName.isBlank()) {
             call.respondOllamaError(HttpStatusCode.BadRequest, "model is required")
@@ -712,12 +724,45 @@ internal fun Route.installOllamaRoutes(
     }
 }
 
-internal suspend fun <T> ApplicationCall.decodeWireBody(deserializer: DeserializationStrategy<T>): T {
-    val raw = receiveText()
+private const val METADATA_BYTES = 8 * 1024
+internal const val EMBEDDING_BYTES = 64 * 1024
+private const val PROMPT_BYTES = 256 * 1024
+
+internal class BodyLimitExceeded(val limit: Int) : RuntimeException()
+
+internal suspend fun <T> ApplicationCall.decodeWireBody(
+    deserializer: DeserializationStrategy<T>,
+    limit: Int = PROMPT_BYTES,
+): T {
+    request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let {
+        if (it > limit) throw BodyLimitExceeded(limit)
+    }
+    // Count bytes on the channel itself. This also covers chunked requests.
+    val channel = receiveChannel()
+    val buffer = ByteArray(8192)
+    val bytes = ByteArrayOutputStream()
+    while (true) {
+        val count = channel.readAvailable(buffer, 0, minOf(buffer.size, limit - bytes.size() + 1))
+        if (count < 0) break
+        if (count > limit - bytes.size()) throw BodyLimitExceeded(limit)
+        bytes.write(buffer, 0, count)
+    }
+    val raw = bytes.toString(Charsets.UTF_8.name())
     if (raw.isBlank()) {
         throw IllegalArgumentException("request body must not be empty")
     }
     return ProtocolJson.json.decodeFromString(deserializer, raw)
+}
+
+// Emit the bounded vector batch directly without constructing a second large JSON string.
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+internal suspend fun <T> ApplicationCall.respondEmbedding(
+    serializer: kotlinx.serialization.SerializationStrategy<T>,
+    value: T,
+) {
+    respondOutputStream(contentType = ContentType.Application.Json, status = HttpStatusCode.OK) {
+        ProtocolJson.json.encodeToStream(serializer, value, this)
+    }
 }
 
 internal suspend fun <T> ApplicationCall.respondJson(
@@ -809,16 +854,15 @@ private fun JsonElement?.isJsonFormatRequested(): Boolean = when (this) {
     is JsonArray -> false
 }
 
-private fun OllamaOptions?.toConfigOverride(lifecycle: ModelLifecycleManager): ModelLoadConfig? {
-    if (this == null) return null
-    if (numCtx == null && numBatch == null && numThread == null) return null
-    val base = lifecycle.loadedModel.value?.config ?: ModelLoadConfig()
-    return base.copy(
-        contextLength = numCtx?.coerceIn(256, 131_072) ?: base.contextLength,
-        batchSize = numBatch?.coerceIn(32, 4096) ?: base.batchSize,
-        decodeThreads = numThread?.coerceIn(1, 16) ?: base.decodeThreads,
-        prefillThreads = numThread?.coerceIn(1, 16) ?: base.prefillThreads,
-    )
+private fun OllamaOptions?.toConfigOverride(lifecycle: ModelLifecycleManager, model: String): ModelLoadConfig? {
+    if (this == null || (numCtx == null && numBatch == null && numThread == null)) return null
+    // Only the on-device settings may change native allocation sizes. Reject conflicting
+    // overrides before entering a stream, handling keep_alive=0, or detaching any engine.
+    val base = lifecycle.localLoadConfig(model)
+    require(numCtx == null || numCtx == base.contextLength) { "Set num_ctx on the device" }
+    require(numBatch == null || numBatch == base.batchSize) { "Set num_batch on the device" }
+    val threads = numThread?.coerceIn(1, 16) ?: return null
+    return base.copy(decodeThreads = threads, prefillThreads = threads)
 }
 
 private fun OllamaGenerateRequest.toGenerationRequest(cfg: ServerConfig): GenerationRequest {

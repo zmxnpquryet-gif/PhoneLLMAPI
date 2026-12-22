@@ -347,8 +347,12 @@ class LlamaCppEngine(
 
         val startNs = System.nanoTime()
         val embeddings = withContext(ioDispatcher) {
+            var remaining = MAX_EMBEDDING_VALUES
             inputs.map { text ->
-                bridge.embed(handle, text.toByteArray(StandardCharsets.UTF_8)).toList()
+                val vector = bridge.embed(handle, text.toByteArray(StandardCharsets.UTF_8))
+                require(vector.size <= remaining) { "Embedding result exceeds output budget" }
+                remaining -= vector.size
+                vector.toList()
             }
         }
         val durationNs = (System.nanoTime() - startNs).coerceAtLeast(0L)

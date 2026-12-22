@@ -175,6 +175,12 @@ class ModelLifecycleManager(
         return null
     }
 
+    /** Return only locally selected allocation settings for this model. */
+    fun localLoadConfig(modelId: String): ModelLoadConfig {
+        val model = findModel(modelId) ?: throw ModelNotFoundException(modelId)
+        return loadedModel.value?.takeIf { it.descriptor.id == model.id }?.config ?: defaultConfigProvider()
+    }
+
     /**
      * Ensures [modelId] is loaded and returns the engine plus its current info.
      *
@@ -452,6 +458,14 @@ class ModelLifecycleManager(
         inputs: List<String>,
         keepAliveMs: Long = DEFAULT_KEEP_ALIVE_MS,
     ): EmbeddingOutput {
+        require(inputs.size in 1..32) { "Provide between 1 and 32 embedding inputs" }
+        var totalBytes = 0
+        for (input in inputs) {
+            val bytes = input.toByteArray(Charsets.UTF_8).size
+            require(bytes <= 8192) { "Embedding input exceeds 8192 bytes" }
+            totalBytes += bytes
+            require(totalBytes <= 32768) { "Combined embedding inputs exceed 32768 bytes" }
+        }
         val normalizedKeepAlive = normalizeKeepAlive(keepAliveMs)
         return scheduler.withInferenceSlot(
             onCancelRunning = { cancelActiveInference() },
@@ -464,6 +478,10 @@ class ModelLifecycleManager(
             )
             currentInferenceEngine.set(outcome.engine)
             try {
+                val dimensions = outcome.info.nativeMetadata?.embeddingDim ?: 0
+                require(dimensions > 0 && dimensions <= MAX_EMBEDDING_VALUES / inputs.size) {
+                    "Unknown or excessive embedding dimensions. Request a smaller batch."
+                }
                 outcome.engine.embed(inputs)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
