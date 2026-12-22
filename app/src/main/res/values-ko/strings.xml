@@ -69,7 +69,7 @@
 
     <!-- Dashboard Screen -->
     <string name="dashboard_qr_title">LAN 간편 연결 QR</string>
-    <string name="dashboard_qr_desc">같은 Wi-Fi에 연결된 PC나 클라이언트에서 이 Ollama 호스트 또는 OpenAI Base URL(%1$s/v1)로 연결하세요.</string>
+    <string name="dashboard_qr_desc">로컬 연결 전용입니다. 외부에서 %1$s/v1에 연결하려면 인증된 암호화 터널을 사용하세요.</string>
     <string name="dashboard_copy_url">URL 복사</string>
     <string name="dashboard_badge_live">LIVE · :%1$d</string>
     <string name="dashboard_badge_starting">시작 중</string>
@@ -110,7 +110,7 @@
     <string name="dashboard_shizuku_reclaim_desc">대형 GGUF 모델 로드 전에 캐시된 백그라운드 앱 정리 (am kill-all)</string>
     <string name="dashboard_btn_reclaim_ram">RAM 확보</string>
     <string name="dashboard_snippets_title">빠른 클라이언트 코드 조각</string>
-    <string name="dashboard_snippets_subtitle">PC, 노트북 또는 에이전트에서 Ollama / OpenAI API로 이 휴대폰을 직접 호출하세요</string>
+    <string name="dashboard_snippets_subtitle">설정에 표시된 키를 클라이언트의 PHONE_LLM_API_KEY 환경 변수에 설정하세요.</string>
 
     <!-- Models Screen -->
     <string name="models_hub_title">GGUF 모델 허브</string>
@@ -268,7 +268,7 @@
     <string name="settings_shizuku_btn_reclaim">지금 백그라운드 RAM 확보 (am kill-all)</string>
 
     <string name="settings_network_title">네트워크 · API · 보안</string>
-    <string name="settings_network_subtitle">기본 포트 11434 (Ollama 표준) · LAN/로컬 바인딩 및 API 키 인증</string>
+    <string name="settings_network_subtitle">HTTP는 127.0.0.1에서만 작동하며 API 키가 필요합니다. 원격 연결에는 인증된 암호화 터널을 사용하세요.</string>
     <string name="settings_bind_host">바인드 호스트</string>
     <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (로컬 전용)</string>

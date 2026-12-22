@@ -69,7 +69,7 @@
 
     <!-- Dashboard Screen -->
     <string name="dashboard_qr_title">QR de conexión rápida en LAN</string>
-    <string name="dashboard_qr_desc">Conéctate desde un PC o cliente en la misma Wi-Fi usando este host de Ollama o la URL base de OpenAI (%1$s/v1).</string>
+    <string name="dashboard_qr_desc">Solo acceso local. Para acceder a %1$s/v1 de forma remota usa un túnel cifrado y autenticado.</string>
     <string name="dashboard_copy_url">Copiar URL</string>
     <string name="dashboard_badge_live">EN VIVO · :%1$d</string>
     <string name="dashboard_badge_starting">Iniciando</string>
@@ -110,7 +110,7 @@
     <string name="dashboard_shizuku_reclaim_desc">Reduce apps en segundo plano en caché antes de cargar modelos GGUF grandes (am kill-all)</string>
     <string name="dashboard_btn_reclaim_ram">Liberar RAM</string>
     <string name="dashboard_snippets_title">Fragmentos rápidos de cliente</string>
-    <string name="dashboard_snippets_subtitle">Llama a este teléfono directamente desde tu PC, portátil o agente mediante la API de Ollama / OpenAI</string>
+    <string name="dashboard_snippets_subtitle">Configura PHONE_LLM_API_KEY en el cliente con la clave de Ajustes.</string>
 
     <!-- Models Screen -->
     <string name="models_hub_title">Centro de modelos GGUF</string>
@@ -268,7 +268,7 @@
     <string name="settings_shizuku_btn_reclaim">Liberar RAM en segundo plano ahora (am kill-all)</string>
 
     <string name="settings_network_title">Red · API · Seguridad</string>
-    <string name="settings_network_subtitle">Puerto predeterminado 11434 (estándar de Ollama) · Enlace LAN/local y autenticación con clave de API</string>
+    <string name="settings_network_subtitle">HTTP solo en 127.0.0.1 con clave de API. Para el acceso remoto usa un túnel cifrado y autenticado.</string>
     <string name="settings_bind_host">Host de enlace</string>
     <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (Solo local)</string>

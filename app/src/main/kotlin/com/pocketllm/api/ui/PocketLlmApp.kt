@@ -392,13 +392,9 @@ private fun Destination(
     when (tab) {
         PocketTab.DASHBOARD -> {
             val state by remember(ui) { derivedStateOf { ui.value.dashboard() } }
-            val overlays = remember(state.settings.port, state.networkInfo) {
-                NetworkAddressResolver.resolveOverlayUrls(state.settings.port, state.networkInfo)
-            }
             DashboardScreen(
                 state = state,
                 baseUrl = state.baseUrl(),
-                overlayEndpoints = overlays,
                 onToggleServer = viewModel::toggleServer,
                 onCopyText = copyText,
                 onSelectModel = viewModel::selectAndLoadModel,
@@ -449,7 +445,6 @@ private fun Destination(
             onRequestShizukuPerm = viewModel::requestShizukuPermission,
             onToggleShizukuBoost = viewModel::toggleShizukuBoost,
             onReclaimRam = viewModel::triggerShizukuRamReclaim,
-            onCopyText = copyText,
         )
     }
 }
