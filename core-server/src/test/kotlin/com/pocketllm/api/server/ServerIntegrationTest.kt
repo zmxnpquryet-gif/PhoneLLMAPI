@@ -17,8 +17,11 @@ import com.pocketllm.api.protocol.ollama.OllamaShowResponse
 import com.pocketllm.api.protocol.ollama.OllamaTagsResponse
 import com.pocketllm.api.protocol.ollama.OllamaVersionResponse
 import com.pocketllm.api.protocol.openai.ChatCompletionResponse
+import com.pocketllm.api.protocol.openai.CompletionRequest
+import com.pocketllm.api.protocol.openai.CompletionResponse
 import com.pocketllm.api.protocol.openai.EmbeddingResponse
 import com.pocketllm.api.protocol.openai.ModelListResponse
+import com.pocketllm.api.protocol.openai.StreamOptions
 import com.pocketllm.api.protocol.systemone.SystemOneResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -55,6 +58,61 @@ class ServerIntegrationTest {
         llamaBridge = null,
         diagnosticTokenDelayMs = 0L,
     )
+
+    private suspend fun HttpClient.completions(request: CompletionRequest): List<CompletionResponse> {
+        val response = post("/v1/completions") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody(ProtocolJson.json.encodeToString(CompletionRequest.serializer(), request))
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        val payloads = if (request.stream) {
+            val frames = body.lines().filter { it.isNotBlank() }
+            assertEquals("data: [DONE]", frames.last())
+            frames.dropLast(1).map { it.removePrefix("data: ") }
+        } else listOf(body)
+        return payloads.map { ProtocolJson.json.decodeFromString(CompletionResponse.serializer(), it) }
+    }
+
+    @Test
+    fun `text completion streams honor echo exactly once and preserve the plain response`() = testApplication {
+        val lifecycle = createLifecycle()
+        application { configurePocketLlmApi(lifecycle, { ServerConfig(requireAuth = false) }) }
+        try {
+            val prompt = "첫 줄\nsecond line"
+            val request = CompletionRequest(DIAGNOSTIC_MODEL_ID, listOf(prompt), maxTokens = 3)
+            val plain = client.completions(request).single().choices.single().text
+            for (echo in listOf(false, true)) {
+                val frames = client.completions(request.copy(stream = true, echo = echo))
+                assertTrue(frames.all { it.usage == null })
+                assertEquals((if (echo) prompt else "") + plain, frames.joinToString("") { it.choices.single().text })
+            }
+            // Stop at the diagnostic engine's opening bracket, before any generated text.
+            val stopped = client.completions(request.copy(stream = true, echo = true, stop = listOf("[")))
+            assertEquals(prompt, stopped.joinToString("") { it.choices.single().text })
+            assertEquals("stop", stopped.last().choices.single().finishReason)
+        } finally {
+            lifecycle.shutdown()
+        }
+    }
+
+    @Test
+    fun `text completion streams send requested usage after the finish event`() = testApplication {
+        val lifecycle = createLifecycle()
+        application { configurePocketLlmApi(lifecycle, { ServerConfig(requireAuth = false) }) }
+        try {
+            val request = CompletionRequest(DIAGNOSTIC_MODEL_ID, listOf("Usage"), maxTokens = 3)
+            val plain = client.completions(request).single()
+            val frames = client.completions(request.copy(stream = true, streamOptions = StreamOptions(includeUsage = true)))
+            assertTrue(frames.last().choices.isEmpty())
+            assertEquals(plain.usage, frames.last().usage)
+            assertTrue(frames.dropLast(1).all { it.usage == null })
+            assertEquals(plain.choices.single().finishReason, frames[frames.lastIndex - 1].choices.single().finishReason)
+            assertTrue(frames.all { it.id == frames.first().id })
+        } finally {
+            lifecycle.shutdown()
+        }
+    }
 
     @Test
     fun `server forwards initial and live queue settings to its inference slot`() = runTest {
