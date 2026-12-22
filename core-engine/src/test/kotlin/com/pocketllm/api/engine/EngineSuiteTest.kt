@@ -629,6 +629,87 @@ class EngineSuiteTest {
     }
 
     @Test
+    fun `changing GPU offload on the same model reloads the native context`() = runTest {
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        val cpu = ModelLoadConfig(gpuLayers = 0)
+        manager.registerModels(listOf(model))
+        try {
+            manager.ensureLoaded(model.id, cpu)
+            manager.ensureLoaded(model.id, cpu.copy(gpuLayers = 999))
+            manager.ensureLoaded(model.id, cpu)
+            assertEquals(listOf(0, 999, 0), bridge.loadAttempts)
+            assertEquals(2, bridge.unloadCalls.get())
+            assertEquals(0, manager.loadedModel.value?.config?.gpuLayers)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `repeated GPU requests reuse CPU fallback without reporting GPU acceleration`() = runTest {
+        val bridge = FakeLlamaBridge().apply { failGpuLoads = true }
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        val gpu = ModelLoadConfig(gpuLayers = 999)
+        manager.registerModels(listOf(model))
+        try {
+            manager.ensureLoaded(model.id, gpu)
+            val (engine, reused) = manager.ensureLoaded(model.id, gpu)
+            assertEquals(0, reused.config.gpuLayers)
+            assertEquals(0, manager.loadedModel.value?.config?.gpuLayers)
+            assertEquals(0, engine.currentLoadedInfo()?.config?.gpuLayers)
+            assertEquals(gpu, manager.localLoadConfig(model.id))
+            assertEquals(listOf(999, 64, 32, 16, 8, 0), bridge.loadAttempts)
+            assertEquals(0L, manager.lastLoadDurationNs.value)
+
+            // Explicitly choosing CPU changes intent even after automatic fallback.
+            manager.ensureLoaded(model.id, gpu.copy(gpuLayers = 0))
+            assertEquals(1, bridge.unloadCalls.get())
+            assertEquals(0, manager.localLoadConfig(model.id).gpuLayers)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `thread overrides keep the GPU request and the actual native layer count distinct`() = runTest {
+        val bridge = FakeLlamaBridge().apply {
+            metadataOverride = NativeModelMetadata(gpuLayers = 28)
+        }
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        manager.registerModels(listOf(model))
+        try {
+            manager.ensureLoaded(model.id, ModelLoadConfig(gpuLayers = 999))
+            val override = manager.localLoadConfig(model.id).copy(decodeThreads = 2, prefillThreads = 3)
+            assertEquals(999, override.gpuLayers)
+            val (_, info) = manager.ensureLoaded(model.id, override)
+            assertEquals(listOf(999), bridge.loadAttempts)
+            assertEquals(28, info.config.gpuLayers)
+            assertEquals(28, manager.loadedModel.value?.config?.gpuLayers)
+            assertEquals(override, manager.localLoadConfig(model.id))
+            assertEquals(2, bridge.lastDecodeThreads)
+            assertEquals(3, bridge.lastPrefillThreads)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `fallback never increases requested GPU offload`() = runTest {
+        val bridge = FakeLlamaBridge().apply { failGpuLoads = true }
+        val engine = LlamaCppEngine(bridge)
+        try {
+            engine.loadModel(testGgufDescriptor(), ModelLoadConfig(gpuLayers = 12))
+            assertEquals(listOf(12, 8, 0), bridge.loadAttempts)
+        } finally {
+            engine.unloadModel()
+        }
+    }
+
+    @Test
     fun `LlamaCppEngine degrades GPU offload to partial layers and then CPU`() = runTest {
         val bridge = FakeLlamaBridge().apply { failGpuLoads = true }
         val engine = LlamaCppEngine(bridge)

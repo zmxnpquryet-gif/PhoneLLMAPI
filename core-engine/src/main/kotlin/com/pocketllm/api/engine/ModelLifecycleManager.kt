@@ -116,6 +116,9 @@ class ModelLifecycleManager(
     /** Detailed info for [activeEngine]; guarded by [stateLock]. */
     private var activeInfo: LoadedModelInfo? = null
 
+    /** The selected offload budget while [activeInfo] is present, before native fallback. */
+    private var requestedGpuLayers = 0
+
     /** Monotonic token identifying the current load; invalidates stale keep-alive timers. */
     private var loadSequence: Long = 0L
 
@@ -182,8 +185,13 @@ class ModelLifecycleManager(
     /** Return only locally selected allocation settings for this model. */
     fun localLoadConfig(modelId: String): ModelLoadConfig {
         val model = findModel(modelId) ?: throw ModelNotFoundException(modelId)
-        return loadedModel.value?.takeIf { it.descriptor.id == model.id }?.config ?: defaultConfigProvider()
+        return synchronized(stateLock) {
+            activeInfo?.takeIf { it.descriptor.id == model.id }?.let(::requestedConfigLocked)
+        } ?: defaultConfigProvider()
     }
+
+    private fun requestedConfigLocked(info: LoadedModelInfo): ModelLoadConfig =
+        info.config.copy(gpuLayers = requestedGpuLayers)
 
     /**
      * Ensures [modelId] is loaded and returns the engine plus its current info.
@@ -224,9 +232,13 @@ class ModelLifecycleManager(
             val engine = activeEngine
             val info = activeInfo
             if (engine != null && info != null && info.descriptor.id == descriptor.id &&
-                (requestedConfig == null || sameKeyConfig(info.config, requestedConfig))
+                (requestedConfig == null || sameKeyConfig(requestedConfigLocked(info), requestedConfig))
             ) {
-                val baseInfo = if (requestedConfig != null) info.copy(config = requestedConfig) else info
+                // On a cache hit the native offload count cannot change, even if a
+                // previous GPU request fell back to fewer layers or CPU execution.
+                val baseInfo = if (requestedConfig == null) info else {
+                    info.copy(config = requestedConfig.copy(gpuLayers = info.config.gpuLayers))
+                }
                 val updatedInfo = applyKeepAliveLocked(
                     info = baseInfo,
                     keepAliveMs = normalizedKeepAlive,
@@ -315,6 +327,7 @@ class ModelLifecycleManager(
                     )
                     loadSequence += 1L
                     activeEngine = engine
+                    requestedGpuLayers = effectiveConfig.gpuLayers
                     activeInfo = finalInfo
                     _loadedModel.value = finalInfo
                     _lastLoadDurationNs.value = loadDurationNs
@@ -750,7 +763,8 @@ class ModelLifecycleManager(
      * are deliberately excluded: they can be applied live via [InferenceEngine.updateThreads].
      */
     private fun sameKeyConfig(a: ModelLoadConfig, b: ModelLoadConfig): Boolean =
-        a.contextLength == b.contextLength &&
+        a.gpuLayers == b.gpuLayers &&
+            a.contextLength == b.contextLength &&
             a.batchSize == b.batchSize &&
             a.ubatchSize == b.ubatchSize &&
             a.kvCacheType == b.kvCacheType &&

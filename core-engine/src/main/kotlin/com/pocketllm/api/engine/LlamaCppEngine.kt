@@ -99,10 +99,8 @@ class LlamaCppEngine(
                 // Try the requested GPU offload first. If the device rejects it (driver issue, or
                 // the model does not fit in GPU memory), degrade to partial offload before falling
                 // back to the CPU. This keeps GPU acceleration usable for larger GGUFs.
-                val attempts = if (config.gpuLayers != 0) {
-                    listOf(config.gpuLayers, 64, 32, 16, 8, 0).distinct()
-                } else {
-                    listOf(0)
+                val attempts = listOf(config.gpuLayers) + listOf(64, 32, 16, 8, 0).filter {
+                    config.gpuLayers < 0 || it < config.gpuLayers
                 }
                 var newHandle = INVALID_HANDLE
                 var usedConfig = config
