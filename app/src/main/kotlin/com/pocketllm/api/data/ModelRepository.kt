@@ -205,13 +205,16 @@ class ModelRepository internal constructor(
 
     /**
      * Returns the local descriptor matching [modelName] by id/tag, display name or file name.
-     * `:latest` is accepted as an alias of a tag without a variant.
+     * `:latest` is accepted as an alias of a tag without a variant. Ambiguous loose matches
+     * return null so lookup and deletion never select different files.
      */
     fun findLocalModel(modelName: String): ModelDescriptor? {
         val query = modelName.trim()
         if (query.isEmpty()) return null
         val normalized = query.removeSuffix(":latest")
-        return _localModels.value.firstOrNull { descriptorMatches(it, query, normalized) }
+        val installed = _localModels.value
+        return exactLocalModel(installed, query, normalized)
+            ?: installed.singleOrNull { descriptorMatches(it, query, normalized) }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -427,9 +430,10 @@ class ModelRepository internal constructor(
         val query = modelName.trim()
         if (query.isEmpty()) return@withContext false
         val normalized = query.removeSuffix(":latest")
+        val installed = _localModels.value
         val files = LinkedHashSet<File>()
 
-        for (descriptor in _localModels.value) {
+        for (descriptor in installed) {
             if (!descriptorMatches(descriptor, query, normalized)) continue
             val file = descriptor.filePath?.let(::File) ?: continue
             if (isDirectChildOfModelsDir(file) && file.name.endsWith(".gguf", ignoreCase = true)) {
@@ -448,16 +452,19 @@ class ModelRepository internal constructor(
             safeModelFile("$query.gguf")?.takeIf { it.exists() }?.let(files::add)
         }
 
-        var removed = false
-        for (file in files) {
-            if (isDirectChildOfModelsDir(file) && file.exists() && file.delete()) {
-                removed = true
-                metaFile(file).delete()
-                File(file.parentFile, file.name + ".part").delete()
-            }
+        // An imported filename stem can also be another model's catalog tag.
+        // Prefer the exact selection and refuse to guess between loose aliases.
+        val selected = exactLocalModel(installed, query, normalized)?.filePath?.let(::File)
+            ?: files.singleOrNull { it.name == query }
+            ?: files.singleOrNull()
+            ?: return@withContext false
+        if (selected !in files || !isDirectChildOfModelsDir(selected) || !selected.isFile || !selected.delete()) {
+            return@withContext false
         }
-        if (removed) scanLocalModels()
-        removed
+        metaFile(selected).delete()
+        File(selected.parentFile, selected.name + ".part").delete()
+        scanLocalModels()
+        true
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1066,6 +1073,14 @@ class ModelRepository internal constructor(
     } catch (_: IOException) {
         false
     }
+
+    private fun exactLocalModel(
+        installed: List<ModelDescriptor>,
+        query: String,
+        normalized: String,
+    ): ModelDescriptor? = installed.firstOrNull { it.id == query }
+        ?: installed.firstOrNull { it.id == normalized }
+        ?: installed.firstOrNull { it.filePath?.let(::File)?.name == query }
 
     private fun descriptorMatches(descriptor: ModelDescriptor, query: String, normalized: String): Boolean {
         if (descriptor.id.equals(query, ignoreCase = true)) return true
