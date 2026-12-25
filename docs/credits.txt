@@ -1,0 +1,105 @@
+PhoneLLMAPI · Website credits
+
+UI icons from the Vadivam family featured in Icons D2
+https://github.com/godwin159/icons-d2
+https://github.com/praveenjuge/vadivam
+MIT License
+
+Copyright (c) Praveen Juge
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Monochrome marks for compatible integrations and links.
+Files retained as upstream SVGs. Brand names, logos and trademarks remain with their respective owners. No sponsorship or endorsement implied.
+
+Simple Icons project, CC0-1.0
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/LICENSE.md
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/DISCLAIMER.md
+The project's CC0 does not necessarily cover the individual marks. A missing logo license means Simple Icons does not specify one.
+
+Android (android.svg)
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/icons/android.svg
+Git blob 3f44ef6ba0775453f6f8b4d7199e37cefee6c12e
+Source: https://partnermarketinghub.withgoogle.com/brands/android/visual-identity/visual-identity/logo-lock-ups
+Guidelines: https://developer.android.com/distribute/marketing-tools/brand-guidelines#brand-android
+Icon license: CC-BY-3.0
+The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License (https://creativecommons.org/licenses/by/3.0/).
+
+GitHub (github.svg)
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/icons/github.svg
+Git blob 538ec5bf2a9a5724899daf728577cd0b8beaae90
+Source: https://github.com/logos
+Guidelines: https://github.com/logos
+Icon license: not specified
+
+Hugging Face (huggingface.svg)
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/icons/huggingface.svg
+Git blob dd2db93b2dedc1d3f707871676828afc281dfb0b
+Source: https://huggingface.co/brand
+Guidelines: https://huggingface.co/brand
+Icon license: not specified
+
+Ollama (ollama.svg)
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/icons/ollama.svg
+Git blob bc368e99c5bb2979d8e6af701e27e99ddf56e351
+Source: https://github.com/ollama/ollama/issues/2152#issuecomment-1905286922
+Icon license: not specified
+
+Tailscale (tailscale.svg)
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/icons/tailscale.svg
+Git blob 9a05aa6bdfc5738b9bd696a67d29d598ef8fa5e9
+Source: https://tailscale.com/press
+Icon license: not specified
+
+Vulkan (vulkan.svg)
+https://github.com/simple-icons/simple-icons/blob/a338307deef6e0736d05b83bc93573210a267ba7/icons/vulkan.svg
+Git blob af5a225b73e3e478723f9b8e35a9ce4905f7f800
+Source: https://www.khronos.org/legal/trademarks
+Guidelines: https://www.khronos.org/files/legal/Khronos-Logo-Usage-Guide.pdf
+Icon license: not specified
+
+llama.cpp (llamacpp.svg) — official UI favicon
+https://github.com/ggml-org/llama.cpp/blob/7f106b545965d601eb875ec8d2381288ee9b98f9/ui/lib/ui/static/favicon.svg
+Git blob e15ac3d7675c14fde2f083b1f4f4996d7dd35102
+UI license https://github.com/ggml-org/llama.cpp/blob/master/ui/lib/ui/LICENSE
+
+MIT License
+
+Copyright (c) ggml
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Inter is licensed under the SIL Open Font License 1.1. See fonts/OFL.txt.

@@ -1,385 +1,215 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" id="top">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PhoneLLMAPI — Turn an Android phone into an on-device LLM API server</title>
-<meta name="description" content="PhoneLLMAPI turns an Android phone into a private, on-device LLM API server. Ollama-compatible REST API and OpenAI /v1 endpoints, upstream llama.cpp via JNI, Vulkan GPU acceleration, Material 3 Expressive dashboard. No cloud, no PC.">
-<meta name="keywords" content="ollama, llm, android, on-device ai, llama.cpp, openai compatible, gguf, vulkan, local llm, api server">
+<title>PhoneLLMAPI — Your phone is the LLM server.</title>
+<meta name="description" content="Run GGUF models directly on Android with llama.cpp and Vulkan. Connect your tools to a local Ollama or OpenAI-compatible API over Wi-Fi or Tailscale.">
 <link rel="canonical" href="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
-<meta property="og:title" content="PhoneLLMAPI — Your phone is the LLM server">
-<meta property="og:description" content="Ollama-compatible + OpenAI /v1 API server running 100% on an Android phone. llama.cpp native, Vulkan GPU, 34.1 tok/s measured on Galaxy S25 FE.">
+<meta property="og:title" content="PhoneLLMAPI — Your phone is the LLM server.">
+<meta property="og:description" content="Run local models on Android and serve them to your apps through Ollama and OpenAI-compatible APIs.">
 <meta property="og:url" content="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/">
-<meta property="og:image" content="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/dashboard.jpg">
+<meta property="og:image" content="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"PhoneLLMAPI","operatingSystem":"Android 8.0+","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://zmxnpquryet-gif.github.io/PhoneLLMAPI/","downloadUrl":"https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest","license":"https://www.apache.org/licenses/LICENSE-2.0"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"PhoneLLMAPI","operatingSystem":"Android 8.0+","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://zmxnpquryet-gif.github.io/PhoneLLMAPI/","downloadUrl":"https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest","softwareVersion":"2.5.1","license":"https://www.apache.org/licenses/LICENSE-2.0"}
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400;8..144,500;8..144,700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-/* ============ Material 3 design tokens ============ */
-:root{
-  color-scheme:dark;
-  /* color roles — dark scheme (seed: violet, tertiary: green) */
-  --md-primary:#d0bcff;            --md-on-primary:#381e72;
-  --md-primary-container:#4f378b;  --md-on-primary-container:#eaddff;
-  --md-secondary:#ccc2dc;          --md-on-secondary:#332d41;
-  --md-secondary-container:#4a4458;--md-on-secondary-container:#e8def8;
-  --md-tertiary:#8fd6a4;           --md-on-tertiary:#0b3d1e;
-  --md-tertiary-container:#1e5233; --md-on-tertiary-container:#b7f0c6;
-  --md-surface:#141218;            --md-on-surface:#e6e0e9;
-  --md-surface-dim:#141218;        --md-surface-bright:#3b383e;
-  --md-surface-container-lowest:#0f0d13;
-  --md-surface-container-low:#1d1b20;
-  --md-surface-container:#211f26;
-  --md-surface-container-high:#2b2930;
-  --md-surface-container-highest:#36343b;
-  --md-on-surface-variant:#cac4d0;
-  --md-outline:#938f99;            --md-outline-variant:#49454f;
-  --md-inverse-surface:#e6e0e9;    --md-inverse-on-surface:#322f35;
-  --md-inverse-primary:#6750a4;
-  /* shape scale */
-  --shape-xs:4px; --shape-s:8px; --shape-m:12px; --shape-l:16px; --shape-xl:28px; --shape-full:999px;
-  /* spacing — 8dp grid, 4dp nested */
-  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-6:24px; --sp-8:32px; --sp-12:48px; --sp-16:64px; --sp-24:96px;
-  /* elevation shadows (levels 1–3; tonal difference does most of the work) */
-  --elev-1:0 1px 2px rgb(0 0 0/.30),0 1px 3px 1px rgb(0 0 0/.15);
-  --elev-2:0 1px 2px rgb(0 0 0/.30),0 2px 6px 2px rgb(0 0 0/.15);
-  --elev-3:0 4px 8px 3px rgb(0 0 0/.15),0 1px 3px rgb(0 0 0/.30);
-  --font:"Roboto Flex",Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;
-  --font-mono:"Roboto Mono",ui-monospace,Menlo,Consolas,monospace;
-}
-@media (prefers-color-scheme:light){
-  :root{
-    color-scheme:light;
-    --md-primary:#6750a4;            --md-on-primary:#ffffff;
-    --md-primary-container:#eaddff;  --md-on-primary-container:#21005d;
-    --md-secondary:#625b71;          --md-on-secondary:#ffffff;
-    --md-secondary-container:#e8def8;--md-on-secondary-container:#1d192b;
-    --md-tertiary:#2e6b45;           --md-on-tertiary:#ffffff;
-    --md-tertiary-container:#c8ead2; --md-on-tertiary-container:#0b2e1b;
-    --md-surface:#fef7ff;            --md-on-surface:#1d1b20;
-    --md-surface-dim:#ded8e1;        --md-surface-bright:#fef7ff;
-    --md-surface-container-lowest:#ffffff;
-    --md-surface-container-low:#f7f2fa;
-    --md-surface-container:#f3edf7;
-    --md-surface-container-high:#ece6f0;
-    --md-surface-container-highest:#e6e0e9;
-    --md-on-surface-variant:#49454f;
-    --md-outline:#79747e;            --md-outline-variant:#cac4d0;
-    --md-inverse-surface:#322f35;    --md-inverse-on-surface:#f5eff7;
-    --md-inverse-primary:#d0bcff;
-  }
-}
-/* ============ M3 type scale ============ */
-.display-large {font-size:57px;line-height:64px;font-weight:500;letter-spacing:-.25px}
-.display-medium{font-size:45px;line-height:52px;font-weight:500;letter-spacing:0}
-.headline-large{font-size:32px;line-height:40px;font-weight:400;letter-spacing:0}
-.headline-small{font-size:24px;line-height:32px;font-weight:400;letter-spacing:0}
-.title-large   {font-size:22px;line-height:28px;font-weight:400;letter-spacing:0}
-.title-medium  {font-size:16px;line-height:24px;font-weight:500;letter-spacing:.15px}
-.title-small   {font-size:14px;line-height:20px;font-weight:500;letter-spacing:.1px}
-.body-large    {font-size:16px;line-height:24px;font-weight:400;letter-spacing:.5px}
-.body-medium   {font-size:14px;line-height:20px;font-weight:400;letter-spacing:.25px}
-.body-small    {font-size:12px;line-height:16px;font-weight:400;letter-spacing:.4px}
-.label-large   {font-size:14px;line-height:20px;font-weight:500;letter-spacing:.1px}
-.label-medium  {font-size:12px;line-height:16px;font-weight:500;letter-spacing:.5px}
-
-/* ============ layout ============ */
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font-family:var(--font);background:var(--md-surface);color:var(--md-on-surface);-webkit-font-smoothing:antialiased}
-.wrap{max-width:1120px;margin:0 auto;padding:0 var(--sp-4)}          /* compact margin 16 */
-@media(min-width:600px){.wrap{padding:0 var(--sp-6)}}                 /* medium margin 24 */
-@media(min-width:840px){.wrap{padding:0 var(--sp-8)}}                 /* expanded margin 32 */
-a{color:var(--md-primary)}
-:focus-visible{outline:3px solid var(--md-secondary);outline-offset:2px}
-::selection{background:var(--md-primary-container);color:var(--md-on-primary-container)}
-
-/* top app bar — surface at rest, tonal fill separates it */
-.appbar{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--md-surface) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--md-outline-variant)}
-.appbar .wrap{display:flex;align-items:center;gap:var(--sp-3);height:64px}
-.appbar .mark{width:40px;height:40px;border-radius:var(--shape-m);background:var(--md-primary-container);color:var(--md-on-primary-container);display:grid;place-items:center;flex:none}
-.appbar .mark svg{width:24px;height:24px}
-.appbar .name{margin-right:auto}
-.appbar nav{display:flex;gap:var(--sp-2);align-items:center}
-@media(max-width:599px){.appbar nav .hide-compact{display:none}}
-
-/* buttons — filled > tonal > outlined > text; full shape, state layers, press morph */
-.btn{display:inline-flex;align-items:center;gap:var(--sp-2);height:48px;padding:0 var(--sp-6);
-  border-radius:var(--shape-full);text-decoration:none;border:1px solid transparent;cursor:pointer;
-  transition:border-radius .18s ease,background-color .18s ease,box-shadow .18s ease}
-.btn svg{width:20px;height:20px;flex:none}
-.btn:active{border-radius:var(--shape-m)}                              /* M3 Expressive shape morph on press */
-.btn-filled{background:var(--md-primary);color:var(--md-on-primary)}
-.btn-filled:hover{background:color-mix(in srgb,var(--md-primary) 92%,var(--md-on-primary));box-shadow:var(--elev-1)}
-.btn-tonal{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
-.btn-tonal:hover{background:color-mix(in srgb,var(--md-secondary-container) 92%,var(--md-on-secondary-container));box-shadow:var(--elev-1)}
-.btn-outlined{background:transparent;color:var(--md-primary);border-color:var(--md-outline)}
-.btn-outlined:hover{background:color-mix(in srgb,var(--md-primary) 8%,transparent)}
-.btn-text{background:transparent;color:var(--md-primary);height:40px;padding:0 var(--sp-3)}
-.btn-text:hover{background:color-mix(in srgb,var(--md-primary) 8%,transparent)}
-
-/* hero */
-.hero{position:relative;overflow:hidden;padding:var(--sp-12) 0 var(--sp-16)}
-.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;filter:blur(72px);pointer-events:none}
-.hero::before{width:480px;height:480px;top:-240px;right:-120px;background:var(--md-primary-container);opacity:.55}
-.hero::after{width:360px;height:360px;bottom:-220px;left:-120px;background:var(--md-tertiary-container);opacity:.45}
-.hero .wrap{position:relative;display:grid;gap:var(--sp-12);align-items:center}
-@media(min-width:840px){.hero{padding:var(--sp-24) 0}.hero .wrap{grid-template-columns:1.05fr .95fr}}
-.eyebrow{display:inline-flex;align-items:center;gap:var(--sp-2);height:32px;padding:0 var(--sp-3);
-  border:1px solid var(--md-outline-variant);border-radius:var(--shape-s);color:var(--md-on-surface-variant);margin-bottom:var(--sp-6)}
-.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--md-tertiary)}
-.hero h1{margin:0 0 var(--sp-6)}
-.hero h1 .accent{color:var(--md-primary)}
-.hero .lede{color:var(--md-on-surface-variant);margin:0 0 var(--sp-8);max-width:34em}
-.hero .actions{display:flex;flex-wrap:wrap;gap:var(--sp-3)}
-.hero .fineprint{color:var(--md-on-surface-variant);margin:var(--sp-4) 0 0}
-
-/* dashboard shot — elevated card, xl shape */
-.shot{background:var(--md-surface-container-low);border-radius:var(--shape-xl);box-shadow:var(--elev-3);
-  padding:var(--sp-4);margin:0}
-.shot img{display:block;width:100%;height:auto;max-height:560px;object-fit:contain;
-  background:var(--md-surface-container-lowest);border-radius:var(--shape-l)}
-.shot figcaption{display:flex;justify-content:space-between;gap:var(--sp-4);
-  color:var(--md-on-surface-variant);padding:var(--sp-3) var(--sp-2) var(--sp-1)}
-
-/* measured stats — expressive container trio */
-.stats{display:grid;gap:var(--sp-4);padding-bottom:var(--sp-16)}
-@media(min-width:600px){.stats{grid-template-columns:repeat(3,1fr)}}
-.stat{border-radius:var(--shape-xl);padding:var(--sp-6)}
-.stat .value{display:block;margin-bottom:var(--sp-2)}
-.stat p{margin:0;opacity:.85}
-.stat-primary{background:var(--md-primary-container);color:var(--md-on-primary-container)}
-.stat-tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}
-.stat-secondary{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
-
-/* sections */
-section{padding:var(--sp-16) 0}
-.section-head{max-width:40em;margin-bottom:var(--sp-12)}
-.section-head .kicker{color:var(--md-primary);text-transform:uppercase;margin:0 0 var(--sp-3)}
-.section-head h2{margin:0 0 var(--sp-4)}
-.section-head p{color:var(--md-on-surface-variant);margin:0}
-.band{background:var(--md-surface-container-low)}
-
-/* feature cards — elevated: surface-container-low + level 1, medium shape, 24 padding */
-.grid{display:grid;gap:var(--sp-4)}
-@media(min-width:600px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media(min-width:840px){.grid{grid-template-columns:repeat(3,1fr)}}
-.card{background:var(--md-surface-container-low);border-radius:var(--shape-m);box-shadow:var(--elev-1);
-  padding:var(--sp-6);transition:box-shadow .18s ease,background-color .18s ease}
-.card:hover{box-shadow:var(--elev-2);background:var(--md-surface-container)}
-.card .icon{width:48px;height:48px;border-radius:var(--shape-l);display:grid;place-items:center;margin-bottom:var(--sp-4)}
-.card .icon svg{width:24px;height:24px}
-.icon-primary{background:var(--md-primary-container);color:var(--md-on-primary-container)}
-.icon-secondary{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
-.icon-tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}
-.card h3{margin:0 0 var(--sp-2)}
-.card p{margin:0;color:var(--md-on-surface-variant)}
-.card code{font-family:var(--font-mono);font-size:.92em;color:var(--md-on-surface)}
-
-/* code — outlined container on surface-container-lowest */
-.code-grid{display:grid;gap:var(--sp-4)}
-@media(min-width:840px){.code-grid{grid-template-columns:1fr 1fr}}
-.code-card{background:var(--md-surface-container-lowest);border:1px solid var(--md-outline-variant);
-  border-radius:var(--shape-l);overflow:hidden}
-.code-card header{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4);
-  background:var(--md-surface-container);color:var(--md-on-surface-variant)}
-.code-card header .path{font-family:var(--font-mono);color:var(--md-on-surface)}
-.code-card pre{margin:0;padding:var(--sp-6);overflow-x:auto}
-.code-card code{font-family:var(--font-mono);font-size:13.5px;line-height:21px;color:var(--md-on-surface)}
-.tok-k{color:var(--md-primary)} .tok-s{color:var(--md-tertiary)} .tok-c{color:var(--md-on-surface-variant)}
-
-/* requirement chips — assist chip: outlined, small shape */
-.chips{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-8)}
-.chip{display:inline-flex;align-items:center;gap:var(--sp-2);height:32px;padding:0 var(--sp-4);
-  border:1px solid var(--md-outline-variant);border-radius:var(--shape-s);color:var(--md-on-surface-variant)}
-.chip b{color:var(--md-on-surface);font-weight:500}
-
-/* closing CTA — primary container panel, xl shape */
-.cta{background:var(--md-primary-container);color:var(--md-on-primary-container);
-  border-radius:var(--shape-xl);padding:var(--sp-12) var(--sp-6);text-align:center}
-@media(min-width:840px){.cta{padding:var(--sp-16)}}
-.cta h2{margin:0 0 var(--sp-4)}
-.cta p{margin:0 auto var(--sp-8);max-width:36em;opacity:.88}
-.cta .actions{display:flex;flex-wrap:wrap;gap:var(--sp-3);justify-content:center}
-.cta .btn-outlined{color:var(--md-on-primary-container);border-color:color-mix(in srgb,var(--md-on-primary-container) 45%,transparent)}
-.cta .btn-outlined:hover{background:color-mix(in srgb,var(--md-on-primary-container) 8%,transparent)}
-
-footer{border-top:1px solid var(--md-outline-variant);padding:var(--sp-8) 0 var(--sp-12);color:var(--md-on-surface-variant)}
-footer .wrap{display:flex;flex-wrap:wrap;gap:var(--sp-4) var(--sp-8);align-items:center}
-footer .spacer{margin-right:auto}
-footer a{color:var(--md-on-surface-variant);text-decoration:none}
-footer a:hover{color:var(--md-primary)}
-
-@media (prefers-reduced-motion:reduce){
-  html{scroll-behavior:auto}
-  *{transition:none!important}
-}
-</style>
+<script>
+try{ if(localStorage.getItem('phone-theme')==='dark') document.documentElement.dataset.theme='dark'; }catch{}
+</script>
+<link rel="preload" href="fonts/inter-700.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script defer src="main.js"></script>
 </head>
 <body>
-
-<header class="appbar">
-  <div class="wrap">
-    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg></span>
-    <span class="name title-large">PhoneLLMAPI</span>
-    <nav>
-      <a class="btn btn-text label-large hide-compact" href="#features">Features</a>
-      <a class="btn btn-text label-large hide-compact" href="#api">API</a>
-      <a class="btn btn-tonal label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">GitHub</a>
-    </nav>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+<symbol id="ic-terminal" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 18c1.167-2.1 3.9-4.833 6-6-2.1-1.167-4.833-3.9-6-6m16 12h-9"/>
+</symbol>
+<symbol id="ic-globe" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0"/><path d="M12 2c5.33 5 5.33 15 0 20-5.33-5-5.33-15 0-20M2 12h20"/>
+</symbol>
+<symbol id="ic-download" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 17.005C3 19.203 4.58 22 7.375 22h9.25C19.422 22 21 19.2 21 17M12 2v15m6.5-6.094a12.56 12.56 0 0 0-5.276 4.334L12 17l-1.224-1.76A12.56 12.56 0 0 0 5.5 10.906"/>
+</symbol>
+<symbol id="ic-activity" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 13.174c5.056 0 5.125-5.062 6.43-9.126a.068.068 0 0 1 .13.003c1.538 5.622 3.746 10.984 6.87 15.92a.061.061 0 0 0 .11-.014c1.37-4.204 1.52-6.783 6.46-6.783"/>
+</symbol>
+<symbol id="ic-copy" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M14.2 7h.6c2.52 0 3.78 0 4.743.49a4.5 4.5 0 0 1 1.967 1.967c.49.963.49 2.223.49 4.743v.6c0 2.52 0 3.78-.49 4.743a4.5 4.5 0 0 1-1.967 1.967C18.58 22 17.32 22 14.8 22h-.6c-2.52 0-3.78 0-4.743-.49a4.5 4.5 0 0 1-1.967-1.967C7 18.58 7 17.32 7 14.8v-.6c0-2.52 0-3.78.49-4.743A4.5 4.5 0 0 1 9.458 7.49C10.42 7 11.68 7 14.2 7"/><path d="M17 7a5 5 0 0 0-5-5h-2c-2.8 0-4.2 0-5.27.545A5 5 0 0 0 2.545 4.73C2 5.8 2 7.2 2 10v2a5 5 0 0 0 5 5"/>
+</symbol>
+<symbol id="ic-cpu" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M9 4h3c2.8 0 4.2 0 5.27.545a5 5 0 0 1 2.185 2.185C20 7.8 20 9.2 20 12s0 4.2-.545 5.27a5 5 0 0 1-2.185 2.185C16.2 20 14.8 20 12 20s-4.2 0-5.27-.545a5 5 0 0 1-2.185-2.185C4 16.2 4 14.8 4 12V9a5 5 0 0 1 5-5V2m6 2.048V2m4.952 7H22m-2.048 6H22m-7 4.952V22m-6-2.048V22m-4.952-7H2m2-6H2m10 0c.932 0 1.398 0 1.765.152a2 2 0 0 1 1.083 1.083C15 10.602 15 11.068 15 12s0 1.398-.152 1.765a2 2 0 0 1-1.083 1.083C13.398 15 12.932 15 12 15s-1.398 0-1.765-.152a2 2 0 0 1-1.083-1.083C9 13.398 9 12.932 9 12s0-1.398.152-1.765a2 2 0 0 1 1.083-1.083C10.602 9 11.068 9 12 9"/>
+</symbol>
+<symbol id="ic-check" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M21 6c-5.097 2.22-9.297 6.137-11.907 11.108L8.625 18l-.485-.862A9.35 9.35 0 0 0 3 12.858"/>
+</symbol>
+<symbol id="ic-lock" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M16 9H8c-3.314 0-6 2.94-6 5.333v2.334C2 19.06 4.686 22 8 22h8c3.314 0 6-2.94 6-5.333v-2.334C22 11.94 19.314 9 16 9V6a4 4 0 0 0-8 0v3"/>
+</symbol>
+<symbol id="ic-server" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M11.4 2h1.2c2.24 0 3.36 0 4.216.436a4 4 0 0 1 1.748 1.748C19 5.04 19 6.16 19 8.4v7.2c0 2.24 0 3.36-.436 4.216a4 4 0 0 1-1.748 1.748C15.96 22 14.84 22 12.6 22h-1.2c-2.24 0-3.36 0-4.216-.436a4 4 0 0 1-1.748-1.748C5 18.96 5 17.84 5 15.6V8.4c0-2.24 0-3.36.436-4.216a4 4 0 0 1 1.748-1.748C8.04 2 9.16 2 11.4 2M9 6h6m-6 4h6m-3 7h.01"/>
+</symbol>
+<symbol id="ic-layers" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 11v1c3.601.9 6.9 2.485 10 4.5 3.1-2.015 6.399-3.6 10-4.5v-1M2 15.5v1c3.601.9 6.9 2.485 10 4.5 3.1-2.015 6.399-3.6 10-4.5v-1M12 12C8.9 9.985 5.601 8.4 2 7.5 5.1 5.485 8.399 3.9 12 3c3.601.9 6.9 2.485 10 4.5-3.601.9-6.9 2.485-10 4.5"/>
+</symbol>
+<symbol id="ic-wifi" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 9.483c5.603-5.31 14.397-5.31 20 0"/><path d="M19 12.9c-3.866-3.867-10.134-3.867-14 0m11 3.257a5.657 5.657 0 0 0-8 0m4 3.093v-.5"/>
+</symbol>
+<symbol id="ic-database" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 5v14c0 4 18 4 18 0V5"/><path d="M3 5c0-4 18-4 18 0S3 9 3 5m0 7c0 4 18 4 18 0"/>
+</symbol>
+<symbol id="ic-plus" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M19.5 12h-15m7.5 7.5v-15"/>
+</symbol>
+<symbol id="ic-code" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M16 18c1.167-2.1 3.9-4.833 6-6-2.1-1.167-4.833-3.9-6-6M8 18c-1.167-2.1-3.9-4.833-6-6 2.1-1.167 4.833-3.9 6-6"/>
+</symbol>
+<symbol id="ic-menu" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4.5 6h15m-15 6h15m-15 6h15"/>
+</symbol>
+<symbol id="ic-expand" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="m14 10 6.805-6.805M14.756 3a8.53 8.53 0 0 0 4.616.452l1.433-.257-.257 1.433A8.53 8.53 0 0 0 21 9.244M10 10 3.195 3.195M9.244 3a8.53 8.53 0 0 1-4.616.452l-1.433-.257.257 1.433A8.53 8.53 0 0 1 3 9.244M14 14l6.805 6.805M21 14.756a8.53 8.53 0 0 0-.452 4.616l.257 1.433-1.433-.257a8.53 8.53 0 0 0-4.616.452M10 14l-6.805 6.805M9.244 21a8.53 8.53 0 0 0-4.616-.452l-1.433.257.257-1.433A8.53 8.53 0 0 0 3 14.756"/>
+</symbol>
+<symbol id="ic-x" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="m18.5 5.5-13 13m13 0-13-13"/>
+</symbol>
+<symbol id="ic-shield" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M20 7.351v-1.88a.57.57 0 0 0-.148-.388.6.6 0 0 0-.374-.19 13.9 13.9 0 0 1-6.38-2.302l-.455-.306c-.232-.156-.348-.235-.474-.265a.7.7 0 0 0-.338 0c-.126.03-.242.109-.475.266l-.454.306a13.9 13.9 0 0 1-6.38 2.3.6.6 0 0 0-.374.191.57.57 0 0 0-.148.389v1.88c0 6.013 3.213 10.511 7.538 14.47.26.238.664.238.924 0C16.752 17.894 20 13.408 20 7.351"/>
+</symbol>
+<symbol id="ic-minus" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M19.5 12h-15"/>
+</symbol>
+<symbol id="ic-moon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M22 13.883c-.778 8.469-12.08 10.775-17.436 4.702C-.186 13.201 1.642 2.797 10.22 2c-2.42 3.29-1.716 8.027.433 10.538 2.42 2.827 7.658 4.084 11.346 1.345"/>
+</symbol>
+<symbol id="ic-book-open" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 20V8c0-2.2-1.8-4-4.5-4h-.7c-1.68 0-2.52 0-3.162.327a3 3 0 0 0-1.311 1.311C2 6.28 2 7.12 2 8.8v4.4c0 1.68 0 2.52.327 3.162a3 3 0 0 0 1.311 1.311C4.28 18 5.12 18 6.8 18h.7c2.3 0 3.7.6 4.5 2 .8-1.4 2.2-2 4.5-2h.7c1.68 0 2.52 0 3.162-.327a3 3 0 0 0 1.311-1.311C22 15.72 22 14.88 22 13.2V8.8c0-1.68 0-2.52-.327-3.162a3 3 0 0 0-1.311-1.311C19.72 4 18.88 4 17.2 4h-.7C13.8 4 12 5.8 12 8"/>
+</symbol>
+<symbol id="ic-sun" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 2.002v2.222m0 15.556v2.222M4.224 12H2.002m19.996 0h-2.222m0-7.776-2.222 2.221M4.224 4.224l2.222 2.221m0 11.11-2.222 2.22m15.552 0-2.222-2.22M16.444 12a4.443 4.443 0 1 1-8.887 0 4.443 4.443 0 0 1 8.887 0"/>
+</symbol>
+<symbol id="ic-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+<symbol id="ic-android" viewBox="0 0 24 24" fill="currentColor"><path d="M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019 1.9466 3.3696-.0966-.2158 1.9473 3.3593.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875c.6594-1.122 1.312-2.2559 1.9649-3.3848.2077-.3615.1886-.7956-.0079-1.1191a1.1001 1.1001 0 0 0-.8515-.5332c-.5225-.0536-.9392.3128-1.0488.5449zm-.0391 8.461c.3944.5926.324 1.3306-.1563 1.6503-.4799.3197-1.188.0985-1.582-.4941-.3944-.5927-.324-1.3307.1563-1.6504.4727-.315 1.1812-.1086 1.582.4941zM7.207 13.5273c.4803.3197.5506 1.0577.1563 1.6504-.394.5926-1.1038.8138-1.584.4941-.48-.3197-.5503-1.0577-.1563-1.6504.4008-.6021 1.1087-.8106 1.584-.4941z"/></symbol>
+<symbol id="ic-ollama" viewBox="0 0 24 24" fill="currentColor"><path d="M16.361 10.26a.894.894 0 0 0-.558.47l-.072.148.001.207c0 .193.004.217.059.353.076.193.152.312.291.448.24.238.51.3.872.205a.86.86 0 0 0 .517-.436.752.752 0 0 0 .08-.498c-.064-.453-.33-.782-.724-.897a1.06 1.06 0 0 0-.466 0zm-9.203.005c-.305.096-.533.32-.65.639a1.187 1.187 0 0 0-.06.52c.057.309.31.59.598.667.362.095.632.033.872-.205.14-.136.215-.255.291-.448.055-.136.059-.16.059-.353l.001-.207-.072-.148a.894.894 0 0 0-.565-.472 1.02 1.02 0 0 0-.474.007Zm4.184 2c-.131.071-.223.25-.195.383.031.143.157.288.353.407.105.063.112.072.117.136.004.038-.01.146-.029.243-.02.094-.036.194-.036.222.002.074.07.195.143.253.064.052.076.054.255.059.164.005.198.001.264-.03.169-.082.212-.234.15-.525-.052-.243-.042-.28.087-.355.137-.08.281-.219.324-.314a.365.365 0 0 0-.175-.48.394.394 0 0 0-.181-.033c-.126 0-.207.03-.355.124l-.085.053-.053-.032c-.219-.13-.259-.145-.391-.143a.396.396 0 0 0-.193.032zm.39-2.195c-.373.036-.475.05-.654.086-.291.06-.68.195-.951.328-.94.46-1.589 1.226-1.787 2.114-.04.176-.045.234-.045.53 0 .294.005.357.043.524.264 1.16 1.332 2.017 2.714 2.173.3.033 1.596.033 1.896 0 1.11-.125 2.064-.727 2.493-1.571.114-.226.169-.372.22-.602.039-.167.044-.23.044-.523 0-.297-.005-.355-.045-.531-.288-1.29-1.539-2.304-3.072-2.497a6.873 6.873 0 0 0-.855-.031zm.645.937a3.283 3.283 0 0 1 1.44.514c.223.148.537.458.671.662.166.251.26.508.303.82.02.143.01.251-.043.482-.08.345-.332.705-.672.957a3.115 3.115 0 0 1-.689.348c-.382.122-.632.144-1.525.138-.582-.006-.686-.01-.853-.042-.57-.107-1.022-.334-1.35-.68-.264-.28-.385-.535-.45-.946-.03-.192.025-.509.137-.776.136-.326.488-.73.836-.963.403-.269.934-.46 1.422-.512.187-.02.586-.02.773-.002zm-5.503-11a1.653 1.653 0 0 0-.683.298C5.617.74 5.173 1.666 4.985 2.819c-.07.436-.119 1.04-.119 1.503 0 .544.064 1.24.155 1.721.02.107.031.202.023.208a8.12 8.12 0 0 1-.187.152 5.324 5.324 0 0 0-.949 1.02 5.49 5.49 0 0 0-.94 2.339 6.625 6.625 0 0 0-.023 1.357c.091.78.325 1.438.727 2.04l.13.195-.037.064c-.269.452-.498 1.105-.605 1.732-.084.496-.095.629-.095 1.294 0 .67.009.803.088 1.266.095.555.288 1.143.503 1.534.071.128.243.393.264.407.007.003-.014.067-.046.141a7.405 7.405 0 0 0-.548 1.873c-.062.417-.071.552-.071.991 0 .56.031.832.148 1.279L3.42 24h1.478l-.05-.091c-.297-.552-.325-1.575-.068-2.597.117-.472.25-.819.498-1.296l.148-.29v-.177c0-.165-.003-.184-.057-.293a.915.915 0 0 0-.194-.25 1.74 1.74 0 0 1-.385-.543c-.424-.92-.506-2.286-.208-3.451.124-.486.329-.918.544-1.154a.787.787 0 0 0 .223-.531c0-.195-.07-.355-.224-.522a3.136 3.136 0 0 1-.817-1.729c-.14-.96.114-2.005.69-2.834.563-.814 1.353-1.336 2.237-1.475.199-.033.57-.028.776.01.226.04.367.028.512-.041.179-.085.268-.19.374-.431.093-.215.165-.333.36-.576.234-.29.46-.489.822-.729.413-.27.884-.467 1.352-.561.17-.035.25-.04.569-.04.319 0 .398.005.569.04a4.07 4.07 0 0 1 1.914.997c.117.109.398.457.488.602.034.057.095.177.132.267.105.241.195.346.374.43.14.068.286.082.503.045.343-.058.607-.053.943.016 1.144.23 2.14 1.173 2.581 2.437.385 1.108.276 2.267-.296 3.153-.097.15-.193.27-.333.419-.301.322-.301.722-.001 1.053.493.539.801 1.866.708 3.036-.062.772-.26 1.463-.533 1.854a2.096 2.096 0 0 1-.224.258.916.916 0 0 0-.194.25c-.054.109-.057.128-.057.293v.178l.148.29c.248.476.38.823.498 1.295.253 1.008.231 2.01-.059 2.581a.845.845 0 0 0-.044.098c0 .006.329.009.732.009h.73l.02-.074.036-.134c.019-.076.057-.3.088-.516.029-.217.029-1.016 0-1.258-.11-.875-.295-1.57-.597-2.226-.032-.074-.053-.138-.046-.141.008-.005.057-.074.108-.152.376-.569.607-1.284.724-2.228.031-.26.031-1.378 0-1.628-.083-.645-.182-1.082-.348-1.525a6.083 6.083 0 0 0-.329-.7l-.038-.064.131-.194c.402-.604.636-1.262.727-2.04a6.625 6.625 0 0 0-.024-1.358 5.512 5.512 0 0 0-.939-2.339 5.325 5.325 0 0 0-.95-1.02 8.097 8.097 0 0 1-.186-.152.692.692 0 0 1 .023-.208c.208-1.087.201-2.443-.017-3.503-.19-.924-.535-1.658-.98-2.082-.354-.338-.716-.482-1.15-.455-.996.059-1.8 1.205-2.116 3.01a6.805 6.805 0 0 0-.097.726c0 .036-.007.066-.015.066a.96.96 0 0 1-.149-.078A4.857 4.857 0 0 0 12 3.03c-.832 0-1.687.243-2.456.698a.958.958 0 0 1-.148.078c-.008 0-.015-.03-.015-.066a6.71 6.71 0 0 0-.097-.725C8.997 1.392 8.337.319 7.46.048a2.096 2.096 0 0 0-.585-.041Zm.293 1.402c.248.197.523.759.682 1.388.03.113.06.244.069.292.007.047.026.152.041.233.067.365.098.76.102 1.24l.002.475-.12.175-.118.178h-.278c-.324 0-.646.041-.954.124l-.238.06c-.033.007-.038-.003-.057-.144a8.438 8.438 0 0 1 .016-2.323c.124-.788.413-1.501.696-1.711.067-.05.079-.049.157.013zm9.825-.012c.17.126.358.46.498.888.28.854.36 2.028.212 3.145-.019.14-.024.151-.057.144l-.238-.06a3.693 3.693 0 0 0-.954-.124h-.278l-.119-.178-.119-.175.002-.474c.004-.669.066-1.19.214-1.772.157-.623.434-1.185.68-1.382.078-.062.09-.063.159-.012z"/></symbol>
+<symbol id="ic-huggingface" viewBox="0 0 24 24" fill="currentColor"><path d="M12.025 1.13c-5.77 0-10.449 4.647-10.449 10.378 0 1.112.178 2.181.503 3.185.064-.222.203-.444.416-.577a.96.96 0 0 1 .524-.15c.293 0 .584.124.84.284.278.173.48.408.71.694.226.282.458.611.684.951v-.014c.017-.324.106-.622.264-.874s.403-.487.762-.543c.3-.047.596.06.787.203s.31.313.4.467c.15.257.212.468.233.542.01.026.653 1.552 1.657 2.54.616.605 1.01 1.223 1.082 1.912.055.537-.096 1.059-.38 1.572.637.121 1.294.187 1.967.187.657 0 1.298-.063 1.921-.178-.287-.517-.44-1.041-.384-1.581.07-.69.465-1.307 1.081-1.913 1.004-.987 1.647-2.513 1.657-2.539.021-.074.083-.285.233-.542.09-.154.208-.323.4-.467a1.08 1.08 0 0 1 .787-.203c.359.056.604.29.762.543s.247.55.265.874v.015c.225-.34.457-.67.683-.952.23-.286.432-.52.71-.694.257-.16.547-.284.84-.285a.97.97 0 0 1 .524.151c.228.143.373.388.43.625l.006.04a10.3 10.3 0 0 0 .534-3.273c0-5.731-4.678-10.378-10.449-10.378M8.327 6.583a1.5 1.5 0 0 1 .713.174 1.487 1.487 0 0 1 .617 2.013c-.183.343-.762-.214-1.102-.094-.38.134-.532.914-.917.71a1.487 1.487 0 0 1 .69-2.803m7.486 0a1.487 1.487 0 0 1 .689 2.803c-.385.204-.536-.576-.916-.71-.34-.12-.92.437-1.103.094a1.487 1.487 0 0 1 .617-2.013 1.5 1.5 0 0 1 .713-.174m-10.68 1.55a.96.96 0 1 1 0 1.921.96.96 0 0 1 0-1.92m13.838 0a.96.96 0 1 1 0 1.92.96.96 0 0 1 0-1.92M8.489 11.458c.588.01 1.965 1.157 3.572 1.164 1.607-.007 2.984-1.155 3.572-1.164.196-.003.305.12.305.454 0 .886-.424 2.328-1.563 3.202-.22-.756-1.396-1.366-1.63-1.32q-.011.001-.02.006l-.044.026-.01.008-.03.024q-.018.017-.035.036l-.032.04a1 1 0 0 0-.058.09l-.014.025q-.049.088-.11.19a1 1 0 0 1-.083.116 1.2 1.2 0 0 1-.173.18q-.035.029-.075.058a1.3 1.3 0 0 1-.251-.243 1 1 0 0 1-.076-.107c-.124-.193-.177-.363-.337-.444-.034-.016-.104-.008-.2.022q-.094.03-.216.087-.06.028-.125.063l-.13.074q-.067.04-.136.086a3 3 0 0 0-.135.096 3 3 0 0 0-.26.219 2 2 0 0 0-.12.121 2 2 0 0 0-.106.128l-.002.002a2 2 0 0 0-.09.132l-.001.001a1.2 1.2 0 0 0-.105.212q-.013.036-.024.073c-1.139-.875-1.563-2.317-1.563-3.203 0-.334.109-.457.305-.454m.836 10.354c.824-1.19.766-2.082-.365-3.194-1.13-1.112-1.789-2.738-1.789-2.738s-.246-.945-.806-.858-.97 1.499.202 2.362c1.173.864-.233 1.45-.685.64-.45-.812-1.683-2.896-2.322-3.295s-1.089-.175-.938.647 2.822 2.813 2.562 3.244-1.176-.506-1.176-.506-2.866-2.567-3.49-1.898.473 1.23 2.037 2.16c1.564.932 1.686 1.178 1.464 1.53s-3.675-2.511-4-1.297c-.323 1.214 3.524 1.567 3.287 2.405-.238.839-2.71-1.587-3.216-.642-.506.946 3.49 2.056 3.522 2.064 1.29.33 4.568 1.028 5.713-.624m5.349 0c-.824-1.19-.766-2.082.365-3.194 1.13-1.112 1.789-2.738 1.789-2.738s.246-.945.806-.858.97 1.499-.202 2.362c-1.173.864.233 1.45.685.64.451-.812 1.683-2.896 2.322-3.295s1.089-.175.938.647-2.822 2.813-2.562 3.244 1.176-.506 1.176-.506 2.866-2.567 3.49-1.898-.473 1.23-2.037 2.16c-1.564.932-1.686 1.178-1.464 1.53s3.675-2.511 4-1.297c.323 1.214-3.524 1.567-3.287 2.405.238.839 2.71-1.587 3.216-.642.506.946-3.49 2.056-3.522 2.064-1.29.33-4.568 1.028-5.713-.624"/></symbol>
+<symbol id="ic-tailscale" viewBox="0 0 24 24" fill="currentColor"><path d="M24 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm-9 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0-9a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm6-6a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 24a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zm18 .5a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm9-9a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm-3 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6 3a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM3 5.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></symbol>
+<symbol id="ic-vulkan" viewBox="0 0 24 24" fill="currentColor"><path d="M13.411 15.12h-.875v-2.798c.28.156.649.442.875.719zm-7.383 0H4.936l-1.423-4.4h.992l.979 3.093h.013l.992-3.093h.999zm4.394 0h-.833v-.444h-.017c-.112.185-.255.319-.432.401s-.358.123-.541.123q-.3525 0-.576-.093c-.151-.063-.267-.149-.354-.261-.086-.112-.146-.25-.181-.412-.034-.162-.052-.343-.052-.539v-1.961h.876v1.799c0 .263.041.459.123.589.082.129.229.194.438.194.237 0 .41-.071.518-.214.107-.142.159-.375.159-.699v-1.669h.876zm3.134-1.918-.002-.123 1.104-1.147h1.035l-1.201 1.171 1.337 2.017h-1.061zm2.433-.289c.013-.205.065-.375.155-.511.091-.136.205-.244.345-.326.141-.082.298-.14.473-.174.174-.035.349-.052.526-.052.16 0 .324.011.487.034.164.024.315.067.451.132.136.067.246.157.332.274.087.116.13.272.13.466v1.659c0 .144.009.282.024.412.017.131.045.23.086.295h-.889c-.017-.05-.03-.099-.041-.151a1.2 1.2 0 0 1-.021-.157c-.141.144-.304.243-.494.302-.19.058-.382.086-.581.086-.151 0-.293-.02-.424-.056a.99.99 0 0 1-.346-.173c-.099-.077-.176-.177-.23-.295-.056-.119-.085-.261-.085-.425 0-.181.033-.33.095-.447.065-.116.147-.211.246-.28.102-.069.216-.123.345-.158.13-.034.259-.062.391-.084.131-.019.261-.036.388-.049s.24-.031.339-.056c.099-.024.177-.061.235-.108.058-.048.084-.117.08-.207 0-.095-.015-.171-.048-.225a.32.32 0 0 0-.123-.129.51.51 0 0 0-.179-.063c-.069-.01-.14-.015-.218-.015-.172 0-.308.037-.407.11-.1.074-.156.197-.173.369zm2.021.647c-.037.033-.084.059-.138.078a1.04 1.04 0 0 1-.179.045c-.065.013-.13.022-.201.031-.069.008-.14.019-.209.03a1.7 1.7 0 0 0-.194.049c-.065.022-.119.048-.166.084a.39.39 0 0 0-.114.132c-.029.054-.044.121-.044.203 0 .077.015.144.044.196.028.054.069.095.116.127.05.031.108.052.173.065.064.013.133.019.202.019.173 0 .307-.028.402-.086.094-.058.163-.127.209-.207.045-.08.073-.162.082-.244.011-.082.015-.148.015-.196zm1.443-1.628h.833v.444h.017c.11-.185.254-.319.431-.403s.358-.127.542-.127c.235 0 .427.032.576.094.148.065.267.154.353.266.087.112.147.25.182.412.034.162.051.343.051.539v1.961h-.875v-1.799c0-.263-.041-.46-.123-.589-.082-.13-.229-.194-.438-.194-.24 0-.41.071-.518.213-.108.143-.16.376-.16.699v1.67h-.875zm-8.451-.55c.302.149.593.31.876.483v3.253h-.876zm-8.93.159c-.261.768.203 1.635 1.156 2.408-2.122-.911-3.496-2.244-3.184-3.38.434-1.573 3.932-2.177 7.481-1.491 3.136.606 5.416 2.375 5.884 3.617-1.035-.936-2.621-1.883-4.562-2.37-3.235-.816-6.268-.27-6.775 1.216m11.341.613c-.207-.328-.502-.667-.875-1.001v-.436h.875zM24 14.652c0 .265-.207.472-.479.472-.267 0-.481-.207-.481-.472 0-.259.214-.466.481-.466.27 0 .479.207.479.466m-.839 0c0 .207.153.373.364.373.205 0 .356-.164.356-.369 0-.207-.151-.375-.358-.375-.209 0-.362.166-.362.371m.287.246h-.108v-.466c.043-.009.103-.015.179-.015.088 0 .127.015.162.034.026.02.045.056.045.104 0 .052-.039.09-.097.108v.006c.045.017.071.052.086.114.015.072.024.1.035.117h-.117c-.015-.017-.023-.061-.036-.114-.009-.052-.037-.074-.097-.074h-.052zm.002-.266h.052c.06 0 .108-.019.108-.069 0-.043-.031-.071-.1-.071-.028 0-.047.002-.06.007z"/></symbol>
+<symbol id="ic-llamacpp" viewBox="0 0 512 512" fill="currentColor"><g transform="translate(10.24 10.24) scale(0.96)">
+    <path d="M244.95 8C215.233 8 187.774 23.8591 172.923 49.5999L95.6009 183.625C60.2162 244.959 104.481 321.6 175.29 321.6H208L316.977 132.708C348.959 77.2719 308.95 8 244.95 8ZM208 321.6H351.947C415.982 321.6 456.013 390.91 424.013 446.377C409.155 472.132 381.681 488 351.947 488H271.29C200.481 488 156.216 411.359 191.601 350.026L208 321.6Z" fill="currentColor"/>
+    <path d="M208 321.6H16L106.462 164.8L208 321.6Z" fill="currentColor"/>
+    <path d="M388.923 8L208 321.6L253.6 8H388.923Z" fill="currentColor"/>
+    <path d="M304 488H112L202.462 331.2L304 488Z" fill="currentColor"/>
+    <path d="M496 321.6H208L419.399 454.4L496 321.6Z" fill="currentColor"/>
+</g></symbol>
+</defs></svg>
+<a class="skip" href="#main"><span data-ko="본문으로 건너뛰기">Skip to content</span></a>
+<header><div class="wrap nav">
+  <a href="#top" class="brand"><img width="36" height="36" alt="" src="logo.svg">PhoneLLMAPI</a>
+  <nav id="sections" aria-label="Navigation">
+    <a href="#features"><span data-ko="기능">Features</span></a>
+    <a href="#performance"><span data-ko="성능">Performance</span></a>
+    <a href="#api"><span data-ko="시작 가이드">Quickstart</span></a>
+    <a href="#faq">FAQ</a><a class="mobile-source" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">GitHub</a>
+  </nav>
+  <div class="tools">
+    <button class="iconbutton" id="theme" aria-label="Dark mode" aria-pressed="false"><svg class="i i-moon" aria-hidden="true"><use href="#ic-moon"/></svg><svg class="i i-sun" aria-hidden="true"><use href="#ic-sun"/></svg></button>
+    <button id="lang" lang="ko"><svg class="i i-globe" aria-hidden="true"><use href="#ic-globe"/></svg><span>한국어</span></button>
+    <a class="github" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI"><svg class="i i-github" aria-hidden="true"><use href="#ic-github"/></svg>GitHub</a>
+    <button class="iconbutton" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="sections"><svg class="i i-menu" aria-hidden="true"><use href="#ic-menu"/></svg><svg class="i i-x" aria-hidden="true"><use href="#ic-x"/></svg></button>
   </div>
-</header>
-
-<main>
-  <div class="hero">
-    <div class="wrap">
-      <div>
-        <span class="eyebrow label-medium"><span class="dot"></span>ON-DEVICE · OPEN SOURCE · APACHE-2.0</span>
-        <h1 class="display-medium">Your phone is<br>the <span class="accent">LLM server</span>.</h1>
-        <p class="lede body-large">PhoneLLMAPI turns an Android phone into a private, on-device LLM API server — Ollama-compatible and OpenAI&nbsp;/v1 endpoints, native llama.cpp, Vulkan GPU acceleration. Simple, powerful, and good-looking. No cloud, no PC, no GPU server.</p>
-        <div class="actions">
-          <a class="btn btn-filled label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19.5h16"/></svg>
-            Download APK
-          </a>
-          <a class="btn btn-outlined label-large" href="#api">See the API</a>
-        </div>
-        <p class="fineprint body-small">Android 8.0+ (API 26) · arm64 · GGUF models from Hugging Face</p>
-      </div>
-      <figure class="shot">
-        <img src="dashboard.jpg" alt="PhoneLLMAPI Material 3 Expressive dashboard showing the loaded model, live inference metrics, and server status" loading="eager">
-        <figcaption class="body-small"><span>Material 3 Expressive dashboard</span><span>Live metrics · request logs</span></figcaption>
-      </figure>
-    </div>
+</div></header>
+<main id="main">
+<section class="hero" aria-labelledby="title">
+<div class="wrap hero-content">
+  <div class="intro">
+    <div class="tagline"><svg class="i i-android" aria-hidden="true"><use href="#ic-android"/></svg>Android 8.0+ <span class="dot"></span> ARM64</div>
+    <h1 id="title"><span data-ko="내 손안의">Your phone is</span><br><span data-ko="">the </span><em data-ko="LLM 서버.">LLM server.</em></h1>
+    <p class="sub" data-ko="안드로이드 폰에서 GGUF 모델을 실행하세요. 같은 Wi-Fi에 연결된 앱에서 Ollama와 OpenAI 호환 API로 모델을 호출할 수 있습니다.">Run GGUF models directly on Android. Connect your apps over Wi-Fi with Ollama and OpenAI‑compatible APIs.</p>
+    <div class="actions"><a class="btn primary" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/download/v2.5.1/PhoneLLMAPI-v2.5.1-arm64-release.apk"><svg class="i i-download" aria-hidden="true"><use href="#ic-download"/></svg><span data-ko="APK 다운로드">Download APK</span></a><a href="#api" class="btn secondary"><svg class="i i-terminal" aria-hidden="true"><use href="#ic-terminal"/></svg><span data-ko="시작 가이드">Quickstart</span></a></div>
+    <div class="meta"><a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/tag/v2.5.1">v2.5.1</a> <b>·</b> 24.7 MiB <b>·</b> <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/blob/main/LICENSE">Apache 2.0</a></div>
   </div>
-
-  <div class="wrap">
-    <div class="stats" aria-label="Measured performance">
-      <div class="stat stat-primary">
-        <span class="value display-medium">34.1 tok/s</span>
-        <p class="body-medium">qwen3.5:0.8b on a Galaxy S25 FE, Vulkan GPU — measured on-device</p>
-      </div>
-      <div class="stat stat-tertiary">
-        <span class="value display-medium">30.0 tok/s</span>
-        <p class="body-medium">lfm3:1.7b on the same Galaxy S25 FE, Vulkan GPU</p>
-      </div>
-      <div class="stat stat-secondary">
-        <span class="value display-medium">:11434</span>
-        <p class="body-medium">The standard Ollama port — served from your pocket</p>
-      </div>
-    </div>
+  <div class="drawing"><img src="phone.svg" fetchpriority="high" width="640" height="556" alt="Diagram of a phone running an LLM locally with llama.cpp and Vulkan GPU acceleration"></div>
+</div>
+</section>
+<div class="ecosystem"><div class="wrap integrations">
+  <span class="label" data-ko="기술 및 호환 도구">Works with</span>
+  <div class="platforms">
+   <span><svg class="i i-ollama" aria-hidden="true"><use href="#ic-ollama"/></svg>Ollama</span>
+   <span><svg class="i i-llamacpp" aria-hidden="true"><use href="#ic-llamacpp"/></svg>llama.cpp</span>
+   <span><svg class="i i-huggingface" aria-hidden="true"><use href="#ic-huggingface"/></svg>Hugging Face</span>
+   <span><svg class="i i-tailscale" aria-hidden="true"><use href="#ic-tailscale"/></svg>Tailscale</span>
+   <span class="vulkan" aria-label="Vulkan"><svg class="i i-vulkan" aria-hidden="true"><use href="#ic-vulkan"/></svg></span>
   </div>
-
-  <section class="band" id="features">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="kicker label-medium">Why PhoneLLMAPI</p>
-        <h2 class="headline-large">A server you already carry</h2>
-        <p class="body-large">The phone in your pocket has a GPU, fast storage, and a battery. PhoneLLMAPI puts all three to work behind the APIs your tools already speak.</p>
-      </div>
-      <div class="grid">
-        <article class="card">
-          <span class="icon icon-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6 3 12l5 6M16 6l5 6-5 6"/></svg></span>
-          <h3 class="title-medium">Ollama-compatible</h3>
-          <p class="body-medium">Full Ollama REST/NDJSON surface on port <code>11434</code>. Point <code>curl</code>, the <code>ollama</code> CLI, or Open WebUI at your phone and it just works.</p>
-        </article>
-        <article class="card">
-          <span class="icon icon-secondary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8"/></svg></span>
-          <h3 class="title-medium">OpenAI /v1</h3>
-          <p class="body-medium">OpenAI-compatible <code>/v1/*</code> endpoints for any SDK, plus a System One single-pass decision API at <code>/v1/systemone</code>.</p>
-        </article>
-        <article class="card">
-          <span class="icon icon-tertiary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 4.5 13.5H11L9.5 21.5 19 10h-6.5L13 2.5Z"/></svg></span>
-          <h3 class="title-medium">Native llama.cpp</h3>
-          <p class="body-medium">Upstream llama.cpp master embedded over JNI, unmodified. GGUF models download straight from Hugging Face onto the device.</p>
-        </article>
-        <article class="card">
-          <span class="icon icon-tertiary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4M15 10v4M7 21h10"/></svg></span>
-          <h3 class="title-medium">Vulkan GPU</h3>
-          <p class="body-medium">GPU offload that degrades gracefully — 64 → 32 → 16 → 8 layers → CPU — instead of failing the load.</p>
-        </article>
-        <article class="card">
-          <span class="icon icon-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3Z"/><path d="m9 11.5 2.2 2.2L15.5 9.4"/></svg></span>
-          <h3 class="title-medium">Built to stay up</h3>
-          <p class="body-medium">Foreground service, watchdog WakeLock, Wi-Fi lock, mDNS discovery, port watchdog, and optional Shizuku Turbo.</p>
-        </article>
-        <article class="card">
-          <span class="icon icon-secondary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9.5h18M7.5 15.5h4M7.5 18h7"/></svg></span>
-          <h3 class="title-medium">Material 3 Expressive</h3>
-          <p class="body-medium">A dashboard you'll actually enjoy watching: loaded model, live metrics, request logs, landscape mode for tablets.</p>
-        </article>
-      </div>
+</div></div>
+<section class="block wrap" id="features">
+  <div class="eyebrow"><span data-ko="주요 기능">Features</span></div>
+  <h2 data-ko="모델부터 API까지, 폰 한 대로.">From model to API on one device.</h2>
+  <div class="features"><div><svg class="i i-layers" aria-hidden="true"><use href="#ic-layers"/></svg><h3><span data-ko="원하는 모델을 그대로">Bring your own model</span></h3><p><span data-ko="Hugging Face 카탈로그의 GGUF 모델 17종 중 하나를 받거나 폰에 있는 파일을 가져오세요. 모델 저장부터 추론까지 기기에서 처리합니다.">Choose from 17 GGUF models on Hugging Face, or import a file already on your phone. Model weights and inference stay on the device.</span></p></div>
+<div><svg class="i i-cpu" aria-hidden="true"><use href="#ic-cpu"/></svg><h3><span data-ko="모바일 GPU로 추론 가속">Put the GPU to work</span></h3><p><span data-ko="앱에 내장된 llama.cpp가 Vulkan으로 GPU를 활용합니다. GPU 메모리가 부족하면 레이어 수를 줄이고 CPU로 전환합니다.">Native llama.cpp offloads layers to Vulkan. When GPU memory runs short, the app moves work back to the CPU.</span></p></div>
+<div><svg class="i i-wifi" aria-hidden="true"><use href="#ic-wifi"/></svg><h3><span data-ko="쓰던 도구 그대로 연결">Connect your tools</span></h3><p><span data-ko="Ollama CLI, Open WebUI, OpenAI SDK의 서버 주소를 폰으로 바꾸세요. 신뢰하는 Wi-Fi, Tailscale, VPN에서 연결할 수 있습니다.">Use the Ollama CLI, Open WebUI or an OpenAI SDK. Point the client at the phone over trusted Wi-Fi, Tailscale or a VPN.</span></p></div></div>
+</section>
+<section class="wash" id="performance">
+  <div class="wrap block measured">
+    <div class="results">
+      <div class="eyebrow"><span data-ko="실행 성능">Performance</span></div>
+      <h2><span data-ko="Galaxy S25 FE 실측.">On a Galaxy S25 FE.</span></h2>
+      <p><span data-ko="대시보드에 기록된 채팅 요청 두 건입니다. Vulkan 가속으로 각각 512토큰을 생성했습니다.">Two chat requests from the dashboard, each generating 512 tokens with Vulkan acceleration.</span></p>
+      <div class="metric"><div><code>qwen3.5:0.8b</code><span><strong>34.1</strong> tok/s</span></div><div class="bar"><div style="width:85.25%"></div></div></div>
+      <div class="metric"><div><code>lfm3:1.7b</code><span><strong>30.0</strong> tok/s</span></div><div class="bar"><div style="width:75%"></div></div></div>
+      <small><span data-ko="기기, 모델, 온도에 따라 속도가 달라집니다.">Speed varies by device, model and temperature.</span></small>
     </div>
-  </section>
-
-  <section id="api">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="kicker label-medium">Drop-in API</p>
-        <h2 class="headline-large">Use it like Ollama</h2>
-        <p class="body-large">From any machine on your Wi-Fi or Tailscale network. Weights, KV cache, and sampling never leave the phone — inference is 100% on-device.</p>
+    <figure>
+      <button class="screen" id="zoom" aria-haspopup="dialog" aria-label="Expand dashboard screenshot">
+        <img loading="lazy" src="dashboard.jpg" width="2048" height="945" alt="Landscape dashboard showing the loaded model, live metrics and HTTP request logs">
+        <span><svg class="i i-expand" aria-hidden="true"><use href="#ic-expand"/></svg></span>
+      </button>
+      <figcaption><span data-ko="가로 모드 대시보드">Landscape dashboard</span><span><span data-ko="눌러서 확대">Tap to expand</span></span></figcaption>
+    </figure>
+  </div>
+</section>
+<section class="wrap block start" id="api">
+  <div>
+    <div class="eyebrow"><span data-ko="시작 가이드">Quickstart</span></div>
+    <h2><span data-ko="첫 API 호출하기.">Make your first call.</span></h2>
+    <ol><li><h3><span data-ko="ARM64 APK 설치">Install the ARM64 APK</span></h3><p><span data-ko="Android 8.0 이상인 폰에서 정식 버전 APK를 열어 설치하세요.">Open the release APK on an Android 8.0 or newer phone.</span></p></li><li><h3><span data-ko="서버 시작">Start the server</span></h3><p><span data-ko="대시보드에서 ‘API 서버 시작’을 누르고 사용할 네트워크의 주소를 예제에 붙여 넣으세요.">On Home, tap Start server. Paste the server address for your network into the example.</span></p></li><li><h3><span data-ko="첫 요청 보내기">Send a request</span></h3><p><span data-ko="같은 네트워크의 기기에서 예제를 Bash 터미널에 붙여 넣으세요. 모델을 받기 전에도 내장 진단 기능이 모의 응답을 돌려줍니다.">On a device on the same network, run the sample in a Bash terminal. The built-in diagnostic returns a simulated answer without a model download.</span></p></li></ol>
+    <a class="docs" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI#api-reference"><svg class="i i-book-open" aria-hidden="true"><use href="#ic-book-open"/></svg><span data-ko="API 문서 보기">API reference</span></a>
+  </div>
+  <div class="example">
+    <div class="editor">
+      <div class="tab-list" role="group" aria-label="API">
+        <button data-api="ollama" aria-pressed="true">Ollama</button><button data-api="openai" aria-pressed="false">OpenAI</button><button data-api="systemone" aria-pressed="false">System One</button>
       </div>
-      <div class="code-grid">
-        <div class="code-card">
-          <header class="label-medium"><span class="path">POST /api/generate</span><span>· Ollama</span></header>
-          <pre><code><span class="tok-c"># from any machine on your network</span>
-<span class="tok-k">curl</span> http://&lt;phone-ip&gt;:11434/api/generate -d <span class="tok-s">'{
-  "model": "qwen3.5:0.8b",
-  "prompt": "Why is the sky blue?"
-}'</span></code></pre>
-        </div>
-        <div class="code-card">
-          <header class="label-medium"><span class="path">POST /v1/chat/completions</span><span>· OpenAI</span></header>
-          <pre><code><span class="tok-c"># or with any OpenAI SDK</span>
-<span class="tok-k">curl</span> http://&lt;phone-ip&gt;:11434/v1/chat/completions -d <span class="tok-s">'{
-  "model": "qwen3.5:0.8b",
-  "messages": [
-    {"role": "user", "content": "Hello from my phone"}
-  ]
-}'</span></code></pre>
-        </div>
+      <div class="address-line">
+        <label for="url"><span data-ko="서버 주소">Server URL</span></label>
+        <input id="url" type="url" value="http://192.168.0.10:11434" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="err">
       </div>
-      <div class="chips">
-        <span class="chip label-large">Platform <b>Android 8.0+</b></span>
-        <span class="chip label-large">Arch <b>arm64</b></span>
-        <span class="chip label-large">Engine <b>llama.cpp master · JNI</b></span>
-        <span class="chip label-large">GPU <b>Vulkan</b></span>
-        <span class="chip label-large">License <b>Apache-2.0</b></span>
-      </div>
+      <p id="err" role="alert" hidden><span data-ko="대시보드에 표시된 HTTP 주소를 입력하세요.">Enter the HTTP address shown on your dashboard.</span></p>
+      <div class="snippet"><div class="snip-head"><span>cURL</span><button id="copy"><svg class="i i-copy" aria-hidden="true"><use href="#ic-copy"/></svg><svg class="i i-check" aria-hidden="true"><use href="#ic-check"/></svg><span aria-live="polite">Copy</span></button></div>
+      <pre tabindex="0"><code id="sample">curl -sS http://192.168.0.10:11434/api/chat -d '{
+  "model": "pocketllm-diagnostic:latest",
+  "messages": [{"role": "user", "content": "Hello!"}],
+  "stream": false
+}'</code></pre>
+      <div class="command-tools"><label><input id="auth" type="checkbox"><span data-ko="Bearer 인증 포함">Include Bearer auth</span></label><span id="model" class="method">POST /api/chat</span></div></div>
     </div>
-  </section>
-
-  <section style="padding-top:0">
-    <div class="wrap">
-      <div class="cta">
-        <h2 class="headline-large">Put your phone to work</h2>
-        <p class="body-large">Install the APK, pull a GGUF model, and every tool on your network gains a private LLM endpoint — no cloud account, no API bill, no PC left running.</p>
-        <div class="actions">
-          <a class="btn btn-filled label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19.5h16"/></svg>
-            Download APK
-          </a>
-          <a class="btn btn-outlined label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">View source</a>
-        </div>
-      </div>
-    </div>
-  </section>
+    <div class="hint"><svg class="i i-lock" aria-hidden="true"><use href="#ic-lock"/></svg><p id="tip"><span data-ko="신뢰하는 네트워크를 사용하세요. 공유 네트워크에서는 설정에서 API 키 인증을 먼저 켜세요.">Use a trusted network. For shared networks, enable the API key in Settings first.</span></p></div>
+  </div>
+</section>
+<section id="faq" class="wrap block faqs">
+  <div><div class="eyebrow">FAQ</div><h2><span data-ko="자주 묻는 질문.">Common questions.</span></h2></div>
+  <div><details><summary><span data-ko="어떤 폰에서 실행할 수 있나요?">Which phones can run it?</span><svg class="i i-plus" aria-hidden="true"><use href="#ic-plus"/></svg></summary><p><span data-ko="정식 APK는 Android 8.0 이상과 64비트 ARM 프로세서가 필요합니다. 필요한 메모리와 저장 공간은 모델마다 다릅니다. GPU 가속에는 Android 10 이상과 Vulkan 1.1이 필요하며, Vulkan이 없어도 CPU에서 실행할 수 있습니다.">The release APK needs Android 8.0 or later and a 64-bit ARM processor. RAM and storage depend on the model. GPU acceleration needs Android 10 or later and Vulkan 1.1. CPU inference works without Vulkan.</span></p></details><details><summary><span data-ko="인터넷 없이도 추론할 수 있나요?">Does inference need an internet connection?</span><svg class="i i-plus" aria-hidden="true"><use href="#ic-plus"/></svg></summary><p><span data-ko="GGUF 파일을 폰에 저장한 뒤에는 llama.cpp가 기기에서 추론합니다. 오프라인에서 앱 내 채팅을 쓰거나 로컬 네트워크로 다른 기기를 연결하세요. Hugging Face에서 모델을 받을 때는 인터넷이 필요합니다.">Once a GGUF file is on the phone, llama.cpp runs locally. You can use the built-in chat offline or connect other devices over a local network. Downloading models from Hugging Face requires internet access.</span></p></details><details><summary><span data-ko="다른 기기와 안전하게 연결하려면요?">How do I connect privately?</span><svg class="i i-plus" aria-hidden="true"><use href="#ic-plus"/></svg></summary><p><span data-ko="서버는 HTTP를 사용하며 기본 설정에서는 인증이 꺼져 있습니다. 11434 포트를 인터넷에 공개하지 마세요. 신뢰하는 사설망을 사용하고 다른 기기에 연결하기 전에 설정에서 Bearer API 키 요구를 켜세요. 폰 안에서만 쓴다면 127.0.0.1로 설정하세요.">The server uses HTTP and authentication is off by default. Keep port 11434 off the public internet. Use a trusted private network and enable Require Bearer API Key in Settings before sharing access. For phone-only use, bind to 127.0.0.1.</span></p></details><details><summary><span data-ko="실제 모델을 쓰려면 어떻게 하나요?">How do I use a real model?</span><svg class="i i-plus" aria-hidden="true"><use href="#ic-plus"/></svg></summary><p><span data-ko="모델 탭에서 Qwen3.5 0.8B 같은 채팅 모델을 받으세요. 요청 예제의 pocketllm-diagnostic:latest를 다운로드한 모델의 정확한 태그로 바꾸세요. System One 판단에는 d1:3b 같은 판단 전용 모델을 선택하세요.">Open Models and download a chat model like Qwen3.5 0.8B. Copy its exact tag into the request, replacing pocketllm-diagnostic:latest. For System One decisions, choose a decision model such as d1:3b.</span></p></details><details><summary><span data-ko="업데이트할 때는 어떤 APK를 받나요?">Which APK should I use to update?</span><svg class="i i-plus" aria-hidden="true"><use href="#ic-plus"/></svg></summary><p><span data-ko="처음 설치하거나 정식 서명 버전에서 업데이트할 때는 일반 release APK를 받으세요. v1.1.1 이하 또는 이전 legacy 버전은 GitHub 릴리스에서 legacy-upgrade APK를 받아야 서명이 일치합니다. 앱을 삭제하면 설정과 내려받은 모델도 지워집니다.">Choose the standard release APK for a new install or an existing release build. For v1.1.1 and earlier or a previous legacy build, use the legacy-upgrade APK on GitHub Releases to preserve the signing key. Uninstalling clears app data and downloaded models.</span> <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">GitHub Releases</a></p></details></div>
+</section>
+<section class="finish"><div class="wrap"><h2><span data-ko="내 폰에서 서버 시작하기.">Start your phone server.</span></h2><div class="actions"><a class="btn primary" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/download/v2.5.1/PhoneLLMAPI-v2.5.1-arm64-release.apk"><svg class="i i-download" aria-hidden="true"><use href="#ic-download"/></svg><span data-ko="APK 다운로드">Download APK</span></a><a class="btn secondary" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest"><span data-ko="모든 설치 파일">All downloads</span></a></div></div></section>
 </main>
-
-<footer>
-  <div class="wrap body-medium">
-    <span class="spacer">PhoneLLMAPI by <a href="https://github.com/zmxnpquryet-gif">zmxnpquryet-gif</a></span>
-    <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">Source</a>
-    <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">Latest release</a>
-    <a href="#features">Features</a>
-    <a href="#api">API</a>
-  </div>
+<footer class="wrap">
+  <a href="#top" class="brand"><img width="36" height="36" alt="" src="logo.svg">PhoneLLMAPI</a>
+  <div><a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI"><svg class="i i-github" aria-hidden="true"><use href="#ic-github"/></svg>GitHub</a><a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/issues"><span data-ko="이슈">Issues</span></a><a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/blob/main/LICENSE">Apache 2.0</a><a href="credits.txt"><span data-ko="크레딧">Credits</span></a></div>
 </footer>
-
-</body>
-</html>
+<dialog id="detail" aria-label="PhoneLLMAPI dashboard"><form method="dialog"><button aria-label="Close"><svg class="i i-x" aria-hidden="true"><use href="#ic-x"/></svg></button></form><div class="wide-shot"><img loading="lazy" src="dashboard.jpg" width="2048" height="945" alt="PhoneLLMAPI"></div></dialog>
+</body></html>
