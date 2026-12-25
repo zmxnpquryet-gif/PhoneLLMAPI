@@ -11,74 +11,375 @@
 <meta property="og:title" content="PhoneLLMAPI — Your phone is the LLM server">
 <meta property="og:description" content="Ollama-compatible + OpenAI /v1 API server running 100% on an Android phone. llama.cpp native, Vulkan GPU, 34.1 tok/s measured on Galaxy S25 FE.">
 <meta property="og:url" content="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/dashboard.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"PhoneLLMAPI","operatingSystem":"Android 8.0+","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://zmxnpquryet-gif.github.io/PhoneLLMAPI/","downloadUrl":"https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest","license":"https://www.apache.org/licenses/LICENSE-2.0"}
 </script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400;8..144,500;8..144,700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0b0e14;--card:#141a26;--fg:#e8ecf4;--mut:#9aa6bd;--acc:#6e56cf;--acc2:#3ddc84}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
-.wrap{max-width:880px;margin:0 auto;padding:0 20px}
-header{padding:72px 0 40px;text-align:center}
-h1{font-size:2.6rem;margin:0 0 12px;letter-spacing:-.02em}
-.tag{font-size:1.25rem;color:var(--mut);margin:0 auto 28px;max-width:640px}
-.btn{display:inline-block;padding:12px 24px;border-radius:999px;background:var(--acc);color:#fff;text-decoration:none;font-weight:600;margin:4px}
-.btn.ghost{background:transparent;border:1px solid #33405c;color:var(--fg)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:32px 0}
-.card{background:var(--card);border:1px solid #1f293d;border-radius:16px;padding:20px}
-.card h3{margin:0 0 8px;font-size:1.05rem}.card p{margin:0;color:var(--mut);font-size:.95rem}
-pre{background:#0d1220;border:1px solid #1f293d;border-radius:12px;padding:16px;overflow-x:auto;font-size:.9rem}
-code{font-family:ui-monospace,Menlo,Consolas,monospace}
-.stat{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;margin:24px 0}
-.stat div{background:var(--card);border-radius:14px;padding:14px 22px;text-align:center}
-.stat b{display:block;font-size:1.5rem;color:var(--acc2)}
-.stat span{color:var(--mut);font-size:.85rem}
-footer{padding:40px 0 60px;color:var(--mut);text-align:center;font-size:.9rem}
-a{color:#9db4ff}
+/* ============ Material 3 design tokens ============ */
+:root{
+  color-scheme:dark;
+  /* color roles — dark scheme (seed: violet, tertiary: green) */
+  --md-primary:#d0bcff;            --md-on-primary:#381e72;
+  --md-primary-container:#4f378b;  --md-on-primary-container:#eaddff;
+  --md-secondary:#ccc2dc;          --md-on-secondary:#332d41;
+  --md-secondary-container:#4a4458;--md-on-secondary-container:#e8def8;
+  --md-tertiary:#8fd6a4;           --md-on-tertiary:#0b3d1e;
+  --md-tertiary-container:#1e5233; --md-on-tertiary-container:#b7f0c6;
+  --md-surface:#141218;            --md-on-surface:#e6e0e9;
+  --md-surface-dim:#141218;        --md-surface-bright:#3b383e;
+  --md-surface-container-lowest:#0f0d13;
+  --md-surface-container-low:#1d1b20;
+  --md-surface-container:#211f26;
+  --md-surface-container-high:#2b2930;
+  --md-surface-container-highest:#36343b;
+  --md-on-surface-variant:#cac4d0;
+  --md-outline:#938f99;            --md-outline-variant:#49454f;
+  --md-inverse-surface:#e6e0e9;    --md-inverse-on-surface:#322f35;
+  --md-inverse-primary:#6750a4;
+  /* shape scale */
+  --shape-xs:4px; --shape-s:8px; --shape-m:12px; --shape-l:16px; --shape-xl:28px; --shape-full:999px;
+  /* spacing — 8dp grid, 4dp nested */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-6:24px; --sp-8:32px; --sp-12:48px; --sp-16:64px; --sp-24:96px;
+  /* elevation shadows (levels 1–3; tonal difference does most of the work) */
+  --elev-1:0 1px 2px rgb(0 0 0/.30),0 1px 3px 1px rgb(0 0 0/.15);
+  --elev-2:0 1px 2px rgb(0 0 0/.30),0 2px 6px 2px rgb(0 0 0/.15);
+  --elev-3:0 4px 8px 3px rgb(0 0 0/.15),0 1px 3px rgb(0 0 0/.30);
+  --font:"Roboto Flex",Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"Roboto Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:light){
+  :root{
+    color-scheme:light;
+    --md-primary:#6750a4;            --md-on-primary:#ffffff;
+    --md-primary-container:#eaddff;  --md-on-primary-container:#21005d;
+    --md-secondary:#625b71;          --md-on-secondary:#ffffff;
+    --md-secondary-container:#e8def8;--md-on-secondary-container:#1d192b;
+    --md-tertiary:#2e6b45;           --md-on-tertiary:#ffffff;
+    --md-tertiary-container:#c8ead2; --md-on-tertiary-container:#0b2e1b;
+    --md-surface:#fef7ff;            --md-on-surface:#1d1b20;
+    --md-surface-dim:#ded8e1;        --md-surface-bright:#fef7ff;
+    --md-surface-container-lowest:#ffffff;
+    --md-surface-container-low:#f7f2fa;
+    --md-surface-container:#f3edf7;
+    --md-surface-container-high:#ece6f0;
+    --md-surface-container-highest:#e6e0e9;
+    --md-on-surface-variant:#49454f;
+    --md-outline:#79747e;            --md-outline-variant:#cac4d0;
+    --md-inverse-surface:#322f35;    --md-inverse-on-surface:#f5eff7;
+    --md-inverse-primary:#d0bcff;
+  }
+}
+/* ============ M3 type scale ============ */
+.display-large {font-size:57px;line-height:64px;font-weight:500;letter-spacing:-.25px}
+.display-medium{font-size:45px;line-height:52px;font-weight:500;letter-spacing:0}
+.headline-large{font-size:32px;line-height:40px;font-weight:400;letter-spacing:0}
+.headline-small{font-size:24px;line-height:32px;font-weight:400;letter-spacing:0}
+.title-large   {font-size:22px;line-height:28px;font-weight:400;letter-spacing:0}
+.title-medium  {font-size:16px;line-height:24px;font-weight:500;letter-spacing:.15px}
+.title-small   {font-size:14px;line-height:20px;font-weight:500;letter-spacing:.1px}
+.body-large    {font-size:16px;line-height:24px;font-weight:400;letter-spacing:.5px}
+.body-medium   {font-size:14px;line-height:20px;font-weight:400;letter-spacing:.25px}
+.body-small    {font-size:12px;line-height:16px;font-weight:400;letter-spacing:.4px}
+.label-large   {font-size:14px;line-height:20px;font-weight:500;letter-spacing:.1px}
+.label-medium  {font-size:12px;line-height:16px;font-weight:500;letter-spacing:.5px}
+
+/* ============ layout ============ */
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:var(--font);background:var(--md-surface);color:var(--md-on-surface);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding:0 var(--sp-4)}          /* compact margin 16 */
+@media(min-width:600px){.wrap{padding:0 var(--sp-6)}}                 /* medium margin 24 */
+@media(min-width:840px){.wrap{padding:0 var(--sp-8)}}                 /* expanded margin 32 */
+a{color:var(--md-primary)}
+:focus-visible{outline:3px solid var(--md-secondary);outline-offset:2px}
+::selection{background:var(--md-primary-container);color:var(--md-on-primary-container)}
+
+/* top app bar — surface at rest, tonal fill separates it */
+.appbar{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--md-surface) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--md-outline-variant)}
+.appbar .wrap{display:flex;align-items:center;gap:var(--sp-3);height:64px}
+.appbar .mark{width:40px;height:40px;border-radius:var(--shape-m);background:var(--md-primary-container);color:var(--md-on-primary-container);display:grid;place-items:center;flex:none}
+.appbar .mark svg{width:24px;height:24px}
+.appbar .name{margin-right:auto}
+.appbar nav{display:flex;gap:var(--sp-2);align-items:center}
+@media(max-width:599px){.appbar nav .hide-compact{display:none}}
+
+/* buttons — filled > tonal > outlined > text; full shape, state layers, press morph */
+.btn{display:inline-flex;align-items:center;gap:var(--sp-2);height:48px;padding:0 var(--sp-6);
+  border-radius:var(--shape-full);text-decoration:none;border:1px solid transparent;cursor:pointer;
+  transition:border-radius .18s ease,background-color .18s ease,box-shadow .18s ease}
+.btn svg{width:20px;height:20px;flex:none}
+.btn:active{border-radius:var(--shape-m)}                              /* M3 Expressive shape morph on press */
+.btn-filled{background:var(--md-primary);color:var(--md-on-primary)}
+.btn-filled:hover{background:color-mix(in srgb,var(--md-primary) 92%,var(--md-on-primary));box-shadow:var(--elev-1)}
+.btn-tonal{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.btn-tonal:hover{background:color-mix(in srgb,var(--md-secondary-container) 92%,var(--md-on-secondary-container));box-shadow:var(--elev-1)}
+.btn-outlined{background:transparent;color:var(--md-primary);border-color:var(--md-outline)}
+.btn-outlined:hover{background:color-mix(in srgb,var(--md-primary) 8%,transparent)}
+.btn-text{background:transparent;color:var(--md-primary);height:40px;padding:0 var(--sp-3)}
+.btn-text:hover{background:color-mix(in srgb,var(--md-primary) 8%,transparent)}
+
+/* hero */
+.hero{position:relative;overflow:hidden;padding:var(--sp-12) 0 var(--sp-16)}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;filter:blur(72px);pointer-events:none}
+.hero::before{width:480px;height:480px;top:-240px;right:-120px;background:var(--md-primary-container);opacity:.55}
+.hero::after{width:360px;height:360px;bottom:-220px;left:-120px;background:var(--md-tertiary-container);opacity:.45}
+.hero .wrap{position:relative;display:grid;gap:var(--sp-12);align-items:center}
+@media(min-width:840px){.hero{padding:var(--sp-24) 0}.hero .wrap{grid-template-columns:1.05fr .95fr}}
+.eyebrow{display:inline-flex;align-items:center;gap:var(--sp-2);height:32px;padding:0 var(--sp-3);
+  border:1px solid var(--md-outline-variant);border-radius:var(--shape-s);color:var(--md-on-surface-variant);margin-bottom:var(--sp-6)}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--md-tertiary)}
+.hero h1{margin:0 0 var(--sp-6)}
+.hero h1 .accent{color:var(--md-primary)}
+.hero .lede{color:var(--md-on-surface-variant);margin:0 0 var(--sp-8);max-width:34em}
+.hero .actions{display:flex;flex-wrap:wrap;gap:var(--sp-3)}
+.hero .fineprint{color:var(--md-on-surface-variant);margin:var(--sp-4) 0 0}
+
+/* dashboard shot — elevated card, xl shape */
+.shot{background:var(--md-surface-container-low);border-radius:var(--shape-xl);box-shadow:var(--elev-3);
+  padding:var(--sp-4);margin:0}
+.shot img{display:block;width:100%;height:auto;max-height:560px;object-fit:contain;
+  background:var(--md-surface-container-lowest);border-radius:var(--shape-l)}
+.shot figcaption{display:flex;justify-content:space-between;gap:var(--sp-4);
+  color:var(--md-on-surface-variant);padding:var(--sp-3) var(--sp-2) var(--sp-1)}
+
+/* measured stats — expressive container trio */
+.stats{display:grid;gap:var(--sp-4);padding-bottom:var(--sp-16)}
+@media(min-width:600px){.stats{grid-template-columns:repeat(3,1fr)}}
+.stat{border-radius:var(--shape-xl);padding:var(--sp-6)}
+.stat .value{display:block;margin-bottom:var(--sp-2)}
+.stat p{margin:0;opacity:.85}
+.stat-primary{background:var(--md-primary-container);color:var(--md-on-primary-container)}
+.stat-tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}
+.stat-secondary{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+
+/* sections */
+section{padding:var(--sp-16) 0}
+.section-head{max-width:40em;margin-bottom:var(--sp-12)}
+.section-head .kicker{color:var(--md-primary);text-transform:uppercase;margin:0 0 var(--sp-3)}
+.section-head h2{margin:0 0 var(--sp-4)}
+.section-head p{color:var(--md-on-surface-variant);margin:0}
+.band{background:var(--md-surface-container-low)}
+
+/* feature cards — elevated: surface-container-low + level 1, medium shape, 24 padding */
+.grid{display:grid;gap:var(--sp-4)}
+@media(min-width:600px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:840px){.grid{grid-template-columns:repeat(3,1fr)}}
+.card{background:var(--md-surface-container-low);border-radius:var(--shape-m);box-shadow:var(--elev-1);
+  padding:var(--sp-6);transition:box-shadow .18s ease,background-color .18s ease}
+.card:hover{box-shadow:var(--elev-2);background:var(--md-surface-container)}
+.card .icon{width:48px;height:48px;border-radius:var(--shape-l);display:grid;place-items:center;margin-bottom:var(--sp-4)}
+.card .icon svg{width:24px;height:24px}
+.icon-primary{background:var(--md-primary-container);color:var(--md-on-primary-container)}
+.icon-secondary{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.icon-tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}
+.card h3{margin:0 0 var(--sp-2)}
+.card p{margin:0;color:var(--md-on-surface-variant)}
+.card code{font-family:var(--font-mono);font-size:.92em;color:var(--md-on-surface)}
+
+/* code — outlined container on surface-container-lowest */
+.code-grid{display:grid;gap:var(--sp-4)}
+@media(min-width:840px){.code-grid{grid-template-columns:1fr 1fr}}
+.code-card{background:var(--md-surface-container-lowest);border:1px solid var(--md-outline-variant);
+  border-radius:var(--shape-l);overflow:hidden}
+.code-card header{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4);
+  background:var(--md-surface-container);color:var(--md-on-surface-variant)}
+.code-card header .path{font-family:var(--font-mono);color:var(--md-on-surface)}
+.code-card pre{margin:0;padding:var(--sp-6);overflow-x:auto}
+.code-card code{font-family:var(--font-mono);font-size:13.5px;line-height:21px;color:var(--md-on-surface)}
+.tok-k{color:var(--md-primary)} .tok-s{color:var(--md-tertiary)} .tok-c{color:var(--md-on-surface-variant)}
+
+/* requirement chips — assist chip: outlined, small shape */
+.chips{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-8)}
+.chip{display:inline-flex;align-items:center;gap:var(--sp-2);height:32px;padding:0 var(--sp-4);
+  border:1px solid var(--md-outline-variant);border-radius:var(--shape-s);color:var(--md-on-surface-variant)}
+.chip b{color:var(--md-on-surface);font-weight:500}
+
+/* closing CTA — primary container panel, xl shape */
+.cta{background:var(--md-primary-container);color:var(--md-on-primary-container);
+  border-radius:var(--shape-xl);padding:var(--sp-12) var(--sp-6);text-align:center}
+@media(min-width:840px){.cta{padding:var(--sp-16)}}
+.cta h2{margin:0 0 var(--sp-4)}
+.cta p{margin:0 auto var(--sp-8);max-width:36em;opacity:.88}
+.cta .actions{display:flex;flex-wrap:wrap;gap:var(--sp-3);justify-content:center}
+.cta .btn-outlined{color:var(--md-on-primary-container);border-color:color-mix(in srgb,var(--md-on-primary-container) 45%,transparent)}
+.cta .btn-outlined:hover{background:color-mix(in srgb,var(--md-on-primary-container) 8%,transparent)}
+
+footer{border-top:1px solid var(--md-outline-variant);padding:var(--sp-8) 0 var(--sp-12);color:var(--md-on-surface-variant)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:var(--sp-4) var(--sp-8);align-items:center}
+footer .spacer{margin-right:auto}
+footer a{color:var(--md-on-surface-variant);text-decoration:none}
+footer a:hover{color:var(--md-primary)}
+
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{transition:none!important}
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-<header>
-<h1>PhoneLLMAPI</h1>
-<p class="tag">Turn an Android phone into a private, on-device LLM API server.<br>Simple, powerful, and good-looking — no cloud, no PC, no GPU server.</p>
-<a class="btn" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">Download APK</a>
-<a class="btn ghost" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">GitHub</a>
-<div class="stat">
-<div><b>34.1 tok/s</b><span>qwen3.5:0.8b · Galaxy S25 FE, Vulkan GPU</span></div>
-<div><b>30.0 tok/s</b><span>lfm3:1.7b · Galaxy S25 FE, Vulkan GPU</span></div>
-<div><b>11434</b><span>the standard Ollama port, on your phone</span></div>
-</div>
+
+<header class="appbar">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg></span>
+    <span class="name title-large">PhoneLLMAPI</span>
+    <nav>
+      <a class="btn btn-text label-large hide-compact" href="#features">Features</a>
+      <a class="btn btn-text label-large hide-compact" href="#api">API</a>
+      <a class="btn btn-tonal label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">GitHub</a>
+    </nav>
+  </div>
 </header>
 
-<section class="grid">
-<div class="card"><h3>Ollama-compatible</h3><p>Full Ollama REST/NDJSON surface on port 11434. Point <code>curl</code>, the <code>ollama</code> CLI, or Open WebUI at your phone and it just works.</p></div>
-<div class="card"><h3>OpenAI /v1</h3><p>OpenAI-compatible <code>/v1/*</code> endpoints for any SDK, plus a System One single-pass decision API (<code>/v1/systemone</code>).</p></div>
-<div class="card"><h3>Native llama.cpp</h3><p>Upstream llama.cpp master embedded over JNI, unmodified. GGUF models download straight from Hugging Face onto the device.</p></div>
-<div class="card"><h3>Vulkan GPU</h3><p>GPU offload that degrades gracefully — 64 → 32 → 16 → 8 layers → CPU — instead of failing the load.</p></div>
-<div class="card"><h3>Built to stay up</h3><p>Foreground service, watchdog WakeLock, Wi-Fi lock, mDNS discovery, port watchdog, optional Shizuku Turbo.</p></div>
-<div class="card"><h3>Material 3 Expressive</h3><p>A dashboard you'll actually enjoy watching: loaded model, live metrics, request logs, landscape mode for tablets.</p></div>
-</section>
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <div>
+        <span class="eyebrow label-medium"><span class="dot"></span>ON-DEVICE · OPEN SOURCE · APACHE-2.0</span>
+        <h1 class="display-medium">Your phone is<br>the <span class="accent">LLM server</span>.</h1>
+        <p class="lede body-large">PhoneLLMAPI turns an Android phone into a private, on-device LLM API server — Ollama-compatible and OpenAI&nbsp;/v1 endpoints, native llama.cpp, Vulkan GPU acceleration. Simple, powerful, and good-looking. No cloud, no PC, no GPU server.</p>
+        <div class="actions">
+          <a class="btn btn-filled label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19.5h16"/></svg>
+            Download APK
+          </a>
+          <a class="btn btn-outlined label-large" href="#api">See the API</a>
+        </div>
+        <p class="fineprint body-small">Android 8.0+ (API 26) · arm64 · GGUF models from Hugging Face</p>
+      </div>
+      <figure class="shot">
+        <img src="dashboard.jpg" alt="PhoneLLMAPI Material 3 Expressive dashboard showing the loaded model, live inference metrics, and server status" loading="eager">
+        <figcaption class="body-small"><span>Material 3 Expressive dashboard</span><span>Live metrics · request logs</span></figcaption>
+      </figure>
+    </div>
+  </div>
 
-<section>
-<h2>Use it like Ollama</h2>
-<pre><code># from any machine on your Wi-Fi / Tailscale network
-curl http://&lt;phone-ip&gt;:11434/api/generate -d '{
+  <div class="wrap">
+    <div class="stats" aria-label="Measured performance">
+      <div class="stat stat-primary">
+        <span class="value display-medium">34.1 tok/s</span>
+        <p class="body-medium">qwen3.5:0.8b on a Galaxy S25 FE, Vulkan GPU — measured on-device</p>
+      </div>
+      <div class="stat stat-tertiary">
+        <span class="value display-medium">30.0 tok/s</span>
+        <p class="body-medium">lfm3:1.7b on the same Galaxy S25 FE, Vulkan GPU</p>
+      </div>
+      <div class="stat stat-secondary">
+        <span class="value display-medium">:11434</span>
+        <p class="body-medium">The standard Ollama port — served from your pocket</p>
+      </div>
+    </div>
+  </div>
+
+  <section class="band" id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker label-medium">Why PhoneLLMAPI</p>
+        <h2 class="headline-large">A server you already carry</h2>
+        <p class="body-large">The phone in your pocket has a GPU, fast storage, and a battery. PhoneLLMAPI puts all three to work behind the APIs your tools already speak.</p>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <span class="icon icon-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6 3 12l5 6M16 6l5 6-5 6"/></svg></span>
+          <h3 class="title-medium">Ollama-compatible</h3>
+          <p class="body-medium">Full Ollama REST/NDJSON surface on port <code>11434</code>. Point <code>curl</code>, the <code>ollama</code> CLI, or Open WebUI at your phone and it just works.</p>
+        </article>
+        <article class="card">
+          <span class="icon icon-secondary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8"/></svg></span>
+          <h3 class="title-medium">OpenAI /v1</h3>
+          <p class="body-medium">OpenAI-compatible <code>/v1/*</code> endpoints for any SDK, plus a System One single-pass decision API at <code>/v1/systemone</code>.</p>
+        </article>
+        <article class="card">
+          <span class="icon icon-tertiary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 4.5 13.5H11L9.5 21.5 19 10h-6.5L13 2.5Z"/></svg></span>
+          <h3 class="title-medium">Native llama.cpp</h3>
+          <p class="body-medium">Upstream llama.cpp master embedded over JNI, unmodified. GGUF models download straight from Hugging Face onto the device.</p>
+        </article>
+        <article class="card">
+          <span class="icon icon-tertiary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4M15 10v4M7 21h10"/></svg></span>
+          <h3 class="title-medium">Vulkan GPU</h3>
+          <p class="body-medium">GPU offload that degrades gracefully — 64 → 32 → 16 → 8 layers → CPU — instead of failing the load.</p>
+        </article>
+        <article class="card">
+          <span class="icon icon-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3Z"/><path d="m9 11.5 2.2 2.2L15.5 9.4"/></svg></span>
+          <h3 class="title-medium">Built to stay up</h3>
+          <p class="body-medium">Foreground service, watchdog WakeLock, Wi-Fi lock, mDNS discovery, port watchdog, and optional Shizuku Turbo.</p>
+        </article>
+        <article class="card">
+          <span class="icon icon-secondary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9.5h18M7.5 15.5h4M7.5 18h7"/></svg></span>
+          <h3 class="title-medium">Material 3 Expressive</h3>
+          <p class="body-medium">A dashboard you'll actually enjoy watching: loaded model, live metrics, request logs, landscape mode for tablets.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="api">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker label-medium">Drop-in API</p>
+        <h2 class="headline-large">Use it like Ollama</h2>
+        <p class="body-large">From any machine on your Wi-Fi or Tailscale network. Weights, KV cache, and sampling never leave the phone — inference is 100% on-device.</p>
+      </div>
+      <div class="code-grid">
+        <div class="code-card">
+          <header class="label-medium"><span class="path">POST /api/generate</span><span>· Ollama</span></header>
+          <pre><code><span class="tok-c"># from any machine on your network</span>
+<span class="tok-k">curl</span> http://&lt;phone-ip&gt;:11434/api/generate -d <span class="tok-s">'{
   "model": "qwen3.5:0.8b",
   "prompt": "Why is the sky blue?"
-}'
-
-# or with any OpenAI SDK
-curl http://&lt;phone-ip&gt;:11434/v1/chat/completions -d '{
+}'</span></code></pre>
+        </div>
+        <div class="code-card">
+          <header class="label-medium"><span class="path">POST /v1/chat/completions</span><span>· OpenAI</span></header>
+          <pre><code><span class="tok-c"># or with any OpenAI SDK</span>
+<span class="tok-k">curl</span> http://&lt;phone-ip&gt;:11434/v1/chat/completions -d <span class="tok-s">'{
   "model": "qwen3.5:0.8b",
-  "messages": [{"role":"user","content":"Hello from my phone"}]
-}'</code></pre>
-<p>100% on-device inference: weights, KV cache, and sampling never leave the phone. Android 8.0+ (API 26), arm64. Apache-2.0.</p>
-</section>
+  "messages": [
+    {"role": "user", "content": "Hello from my phone"}
+  ]
+}'</span></code></pre>
+        </div>
+      </div>
+      <div class="chips">
+        <span class="chip label-large">Platform <b>Android 8.0+</b></span>
+        <span class="chip label-large">Arch <b>arm64</b></span>
+        <span class="chip label-large">Engine <b>llama.cpp master · JNI</b></span>
+        <span class="chip label-large">GPU <b>Vulkan</b></span>
+        <span class="chip label-large">License <b>Apache-2.0</b></span>
+      </div>
+    </div>
+  </section>
+
+  <section style="padding-top:0">
+    <div class="wrap">
+      <div class="cta">
+        <h2 class="headline-large">Put your phone to work</h2>
+        <p class="body-large">Install the APK, pull a GGUF model, and every tool on your network gains a private LLM endpoint — no cloud account, no API bill, no PC left running.</p>
+        <div class="actions">
+          <a class="btn btn-filled label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19.5h16"/></svg>
+            Download APK
+          </a>
+          <a class="btn btn-outlined label-large" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">View source</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
 
 <footer>
-<p>PhoneLLMAPI by <a href="https://github.com/zmxnpquryet-gif">zmxnpquryet-gif</a> · <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">Source</a> · <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">Latest release</a></p>
+  <div class="wrap body-medium">
+    <span class="spacer">PhoneLLMAPI by <a href="https://github.com/zmxnpquryet-gif">zmxnpquryet-gif</a></span>
+    <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">Source</a>
+    <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">Latest release</a>
+    <a href="#features">Features</a>
+    <a href="#api">API</a>
+  </div>
 </footer>
-</div>
+
 </body>
 </html>
