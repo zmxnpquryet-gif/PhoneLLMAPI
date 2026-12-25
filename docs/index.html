@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhoneLLMAPI — Turn an Android phone into an on-device LLM API server</title>
+<meta name="description" content="PhoneLLMAPI turns an Android phone into a private, on-device LLM API server. Ollama-compatible REST API and OpenAI /v1 endpoints, upstream llama.cpp via JNI, Vulkan GPU acceleration, Material 3 Expressive dashboard. No cloud, no PC.">
+<meta name="keywords" content="ollama, llm, android, on-device ai, llama.cpp, openai compatible, gguf, vulkan, local llm, api server">
+<link rel="canonical" href="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="PhoneLLMAPI — Your phone is the LLM server">
+<meta property="og:description" content="Ollama-compatible + OpenAI /v1 API server running 100% on an Android phone. llama.cpp native, Vulkan GPU, 34.1 tok/s measured on Galaxy S25 FE.">
+<meta property="og:url" content="https://zmxnpquryet-gif.github.io/PhoneLLMAPI/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"PhoneLLMAPI","operatingSystem":"Android 8.0+","applicationCategory":"DeveloperApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://zmxnpquryet-gif.github.io/PhoneLLMAPI/","downloadUrl":"https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest","license":"https://www.apache.org/licenses/LICENSE-2.0"}
+</script>
+<style>
+:root{--bg:#0b0e14;--card:#141a26;--fg:#e8ecf4;--mut:#9aa6bd;--acc:#6e56cf;--acc2:#3ddc84}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
+.wrap{max-width:880px;margin:0 auto;padding:0 20px}
+header{padding:72px 0 40px;text-align:center}
+h1{font-size:2.6rem;margin:0 0 12px;letter-spacing:-.02em}
+.tag{font-size:1.25rem;color:var(--mut);margin:0 auto 28px;max-width:640px}
+.btn{display:inline-block;padding:12px 24px;border-radius:999px;background:var(--acc);color:#fff;text-decoration:none;font-weight:600;margin:4px}
+.btn.ghost{background:transparent;border:1px solid #33405c;color:var(--fg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:32px 0}
+.card{background:var(--card);border:1px solid #1f293d;border-radius:16px;padding:20px}
+.card h3{margin:0 0 8px;font-size:1.05rem}.card p{margin:0;color:var(--mut);font-size:.95rem}
+pre{background:#0d1220;border:1px solid #1f293d;border-radius:12px;padding:16px;overflow-x:auto;font-size:.9rem}
+code{font-family:ui-monospace,Menlo,Consolas,monospace}
+.stat{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;margin:24px 0}
+.stat div{background:var(--card);border-radius:14px;padding:14px 22px;text-align:center}
+.stat b{display:block;font-size:1.5rem;color:var(--acc2)}
+.stat span{color:var(--mut);font-size:.85rem}
+footer{padding:40px 0 60px;color:var(--mut);text-align:center;font-size:.9rem}
+a{color:#9db4ff}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>PhoneLLMAPI</h1>
+<p class="tag">Turn an Android phone into a private, on-device LLM API server.<br>Simple, powerful, and good-looking — no cloud, no PC, no GPU server.</p>
+<a class="btn" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">Download APK</a>
+<a class="btn ghost" href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">GitHub</a>
+<div class="stat">
+<div><b>34.1 tok/s</b><span>qwen3.5:0.8b · Galaxy S25 FE, Vulkan GPU</span></div>
+<div><b>30.0 tok/s</b><span>lfm3:1.7b · Galaxy S25 FE, Vulkan GPU</span></div>
+<div><b>11434</b><span>the standard Ollama port, on your phone</span></div>
+</div>
+</header>
+
+<section class="grid">
+<div class="card"><h3>Ollama-compatible</h3><p>Full Ollama REST/NDJSON surface on port 11434. Point <code>curl</code>, the <code>ollama</code> CLI, or Open WebUI at your phone and it just works.</p></div>
+<div class="card"><h3>OpenAI /v1</h3><p>OpenAI-compatible <code>/v1/*</code> endpoints for any SDK, plus a System One single-pass decision API (<code>/v1/systemone</code>).</p></div>
+<div class="card"><h3>Native llama.cpp</h3><p>Upstream llama.cpp master embedded over JNI, unmodified. GGUF models download straight from Hugging Face onto the device.</p></div>
+<div class="card"><h3>Vulkan GPU</h3><p>GPU offload that degrades gracefully — 64 → 32 → 16 → 8 layers → CPU — instead of failing the load.</p></div>
+<div class="card"><h3>Built to stay up</h3><p>Foreground service, watchdog WakeLock, Wi-Fi lock, mDNS discovery, port watchdog, optional Shizuku Turbo.</p></div>
+<div class="card"><h3>Material 3 Expressive</h3><p>A dashboard you'll actually enjoy watching: loaded model, live metrics, request logs, landscape mode for tablets.</p></div>
+</section>
+
+<section>
+<h2>Use it like Ollama</h2>
+<pre><code># from any machine on your Wi-Fi / Tailscale network
+curl http://&lt;phone-ip&gt;:11434/api/generate -d '{
+  "model": "qwen3.5:0.8b",
+  "prompt": "Why is the sky blue?"
+}'
+
+# or with any OpenAI SDK
+curl http://&lt;phone-ip&gt;:11434/v1/chat/completions -d '{
+  "model": "qwen3.5:0.8b",
+  "messages": [{"role":"user","content":"Hello from my phone"}]
+}'</code></pre>
+<p>100% on-device inference: weights, KV cache, and sampling never leave the phone. Android 8.0+ (API 26), arm64. Apache-2.0.</p>
+</section>
+
+<footer>
+<p>PhoneLLMAPI by <a href="https://github.com/zmxnpquryet-gif">zmxnpquryet-gif</a> · <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI">Source</a> · <a href="https://github.com/zmxnpquryet-gif/PhoneLLMAPI/releases/latest">Latest release</a></p>
+</footer>
+</div>
+</body>
+</html>
