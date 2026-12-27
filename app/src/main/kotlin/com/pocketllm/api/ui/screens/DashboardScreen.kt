@@ -1,7 +1,16 @@
 package com.pocketllm.api.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -66,7 +75,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.toShape
+import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -82,15 +91,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.Morph
 import com.pocketllm.api.R
 import com.pocketllm.api.data.UiStyle
 import com.pocketllm.api.server.ServerState
@@ -115,6 +127,7 @@ import com.pocketllm.api.ui.theme.LocalUiStyle
 import com.pocketllm.api.ui.theme.PocketColors
 import com.pocketllm.api.ui.theme.PocketMonoStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
@@ -615,6 +628,8 @@ fun DashboardScreen(
     }
 }
 
+private const val ServerTransitionMillis = 260
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ServerPanel(
@@ -631,34 +646,36 @@ private fun ServerPanel(
 ) {
     val miuix = LocalUiStyle.current == UiStyle.MIUIX
     val colors = MaterialTheme.colorScheme
-    val running = server is ServerState.Running
-    val starting = server is ServerState.Starting
     // Starting is cancellable and toggleServer() stops an in-flight bind.
-    val canStop = running || starting
-    val toggleLabel = stringResource(if (canStop) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server)
+    val canStop = server is ServerState.Running || server is ServerState.Starting
+    val liveLabel = (server as? ServerState.Running)?.let { stringResource(R.string.dashboard_badge_live, it.port) }
+    // Skip the intermediate heading and spinner for fast binds. Leaving Starting cancels
+    // the delay, so a late progress indicator cannot replace Live, Idle or an error.
+    val heading = if (server is ServerState.Starting) {
+        val showProgress by produceState(false) {
+            delay(140)
+            value = true
+        }
+        if (showProgress) server else ServerState.Stopped
+    } else server
     val title = stringResource(
-        when (server) {
+        when (heading) {
             is ServerState.Running -> R.string.dashboard_hero_running
             is ServerState.Starting -> R.string.dashboard_hero_starting
             is ServerState.Error -> R.string.dashboard_hero_error
             is ServerState.Stopped -> R.string.dashboard_hero_stopped
         },
     )
-    val glyph = when (server) {
-        is ServerState.Error -> Icons.Rounded.Warning
-        is ServerState.Running -> Icons.Rounded.GraphicEq
-        else -> Icons.Rounded.Bolt
-    }
-    val (background, foreground) = when {
+    val (background, contentColor) = when {
         miuix -> colors.surfaceContainerLowest to colors.onSurface
-        server is ServerState.Error -> colors.error to colors.onError
-        running -> colors.tertiary to colors.onTertiary
-        starting -> colors.secondary to colors.onSecondary
+        heading is ServerState.Error -> colors.error to colors.onError
+        heading is ServerState.Running -> colors.tertiary to colors.onTertiary
+        heading is ServerState.Starting -> colors.secondary to colors.onSecondary
         else -> colors.primary to colors.onPrimary
     }
-    val panelColor = if (miuix) background else animateColorAsState(
-        background, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "server panel",
-    ).value
+    val colorSpec = tween<Color>(ServerTransitionMillis)
+    val panelColor by animateColorAsState(background, colorSpec, label = "server panel")
+    val foreground by animateColorAsState(contentColor, colorSpec, label = "server foreground")
     val decoration = if (miuix) Modifier else Modifier.drawBehind {
         // Static signal rings around the status glyph. No idle animation or bitmap.
         val center = Offset(size.width - 51.dp.toPx(), 51.dp.toPx())
@@ -682,7 +699,7 @@ private fun ServerPanel(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (miuix) {
-                MiuixServerHeading(server, title, glyph, capabilities)
+                MiuixServerHeading(heading, title, liveLabel, capabilities)
             } else {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -692,27 +709,10 @@ private fun ServerPanel(
                         Modifier.weight(1f).padding(start = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(title, style = MaterialTheme.typography.headlineSmall)
+                        ServerTitle(title)
                         Text(effectiveUrl, style = PocketMonoStyle)
                     }
-                    Box(
-                        modifier = Modifier.size(66.dp)
-                            .background(
-                                foreground,
-                                if (running) MaterialShapes.Sunny.toShape() else MaterialShapes.Cookie9Sided.toShape(),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (starting) {
-                            ContainedLoadingIndicator(
-                                modifier = Modifier.size(46.dp),
-                                containerColor = foreground,
-                                indicatorColor = panelColor,
-                            )
-                        } else {
-                            Icon(glyph, contentDescription = null, modifier = Modifier.size(32.dp), tint = panelColor)
-                        }
-                    }
+                    ServerIcon(heading, foreground, panelColor)
                 }
             }
             if (server is ServerState.Error) {
@@ -737,8 +737,12 @@ private fun ServerPanel(
                     Text(effectiveUrl, style = PocketMonoStyle, modifier = Modifier.weight(1f))
                     ServerAddressActions(onCopy = { onCopy(effectiveUrl) }, onQr = onQr)
                 }
-                val buttonColor = if (canStop) colors.error else colors.primary
-                val textColor = if (canStop) colors.onError else colors.onPrimary
+                val buttonColor by animateColorAsState(
+                    if (canStop) colors.error else colors.primary, colorSpec, label = "server button",
+                )
+                val textColor by animateColorAsState(
+                    if (canStop) colors.onError else colors.onPrimary, colorSpec, label = "server button text",
+                )
                 MiuixButton(
                     onClick = onToggle,
                     modifier = Modifier.fillMaxWidth(),
@@ -746,33 +750,33 @@ private fun ServerPanel(
                     cornerRadius = 16.dp,
                     colors = MiuixButtonDefaults.buttonColors(color = buttonColor, contentColor = textColor),
                 ) {
-                    Text(
-                        toggleLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = textColor,
-                        textAlign = TextAlign.Center,
-                    )
+                    ServerToggleLabel(canStop, textColor)
                 }
             } else {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (server is ServerState.Running) {
-                        ExpressiveStatusBadge(
-                            label = stringResource(R.string.dashboard_badge_live, server.port),
-                            isActive = true,
-                            activeColor = PocketColors.Emerald,
-                        )
+                    ServerTransition(liveLabel, Modifier.fillMaxHeight(), Alignment.CenterStart) { label ->
+                        if (label != null) {
+                            ExpressiveStatusBadge(
+                                label = label,
+                                isActive = true,
+                                activeColor = PocketColors.Emerald,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
                     }
-                    capabilities.forEach { label ->
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier
-                                .background(foreground.copy(alpha = 0.14f), CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        capabilities.forEach { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier
+                                    .background(foreground.copy(alpha = 0.14f), CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
                     }
                 }
 
@@ -787,12 +791,10 @@ private fun ServerPanel(
                             shape = RoundedCornerShape(28.dp, 9.dp, 9.dp, 28.dp),
                             pressedShape = RoundedCornerShape(16.dp),
                         ),
-                        colors = ButtonDefaults.buttonColors(containerColor = foreground, contentColor = background),
+                        colors = ButtonDefaults.buttonColors(containerColor = foreground, contentColor = panelColor),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     ) {
-                        Icon(if (canStop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(toggleLabel, style = MaterialTheme.typography.labelLargeEmphasized, textAlign = TextAlign.Center)
+                        ServerToggleLabel(canStop, panelColor)
                     }
                     ServerAddressActions(onCopy = { onCopy(effectiveUrl) }, onQr = onQr)
                 }
@@ -801,8 +803,105 @@ private fun ServerPanel(
     }
 }
 
+// Animate just the changing content. The button, address actions and scroll state stay in place.
 @Composable
-private fun MiuixServerHeading(server: ServerState, title: String, glyph: ImageVector, capabilities: List<String>) {
+private fun <T> ServerTransition(
+    target: T,
+    modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
+    content: @Composable (T) -> Unit,
+) {
+    AnimatedContent(
+        targetState = target,
+        modifier = modifier,
+        contentAlignment = alignment,
+        transitionSpec = {
+            val enter = fadeIn(tween(200, delayMillis = 60)) +
+                slideInVertically(tween(ServerTransitionMillis)) { it / 6 }
+            val exit = fadeOut(tween(150, easing = FastOutLinearInEasing))
+            (enter togetherWith exit).using(SizeTransform { _, _ -> tween(ServerTransitionMillis) })
+        },
+        label = "server status",
+    ) { value ->
+        // Only the current status/action should be announced while the old one fades out.
+        Box(if (value == target) Modifier else Modifier.clearAndSetSemantics {}) {
+            content(value)
+        }
+    }
+}
+
+@Composable
+private fun ServerTitle(title: String) {
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    ServerTransition(
+        title,
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        alignment = Alignment.CenterStart,
+    ) {
+        Text(it, style = if (miuix) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ServerIcon(server: ServerState, background: Color, tint: Color) {
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    val container = if (miuix) {
+        Modifier.size(52.dp).background(background, RoundedCornerShape(16.dp))
+    } else {
+        val morph = remember { Morph(MaterialShapes.Cookie9Sided, MaterialShapes.Sunny) }
+        val path = remember { Path() }
+        val progress by animateFloatAsState(
+            if (server is ServerState.Running) 1f else 0f, tween(ServerTransitionMillis), label = "server icon",
+        )
+        Modifier.size(66.dp).drawBehind {
+            // Material shapes are normalized to a unit square.
+            morph.toPath(progress, path)
+            scale(size.width, size.height, pivot = Offset.Zero) { drawPath(path, background) }
+        }
+    }
+    Box(container, contentAlignment = Alignment.Center) {
+        ServerTransition(server) { state ->
+            if (state is ServerState.Starting) {
+                if (miuix) {
+                    InfiniteProgressIndicator(color = tint, size = 26.dp)
+                } else {
+                    ContainedLoadingIndicator(Modifier.size(46.dp), containerColor = background, indicatorColor = tint)
+                }
+            } else {
+                val glyph = when (state) {
+                    is ServerState.Error -> Icons.Rounded.Warning
+                    is ServerState.Running -> Icons.Rounded.GraphicEq
+                    else -> Icons.Rounded.Bolt
+                }
+                Icon(glyph, contentDescription = null, modifier = Modifier.size(if (miuix) 28.dp else 32.dp), tint = tint)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ServerToggleLabel(canStop: Boolean, color: Color) {
+    val miuix = LocalUiStyle.current == UiStyle.MIUIX
+    ServerTransition(canStop) { stop ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!miuix) {
+                Icon(if (stop) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                stringResource(if (stop) R.string.dashboard_btn_stop_server else R.string.dashboard_btn_start_server),
+                style = if (miuix) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLargeEmphasized,
+                color = color,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiuixServerHeading(server: ServerState, title: String, liveLabel: String?, capabilities: List<String>) {
     val colors = MaterialTheme.colorScheme
     val iconBackground = if (server is ServerState.Error) colors.errorContainer else colors.primaryContainer
     val iconColor = if (server is ServerState.Error) colors.onErrorContainer else colors.onPrimaryContainer
@@ -810,27 +909,15 @@ private fun MiuixServerHeading(server: ServerState, title: String, glyph: ImageV
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(52.dp).background(iconBackground, RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (server is ServerState.Starting) {
-                InfiniteProgressIndicator(color = iconColor, size = 26.dp)
-            } else {
-                Icon(glyph, contentDescription = null, modifier = Modifier.size(28.dp), tint = iconColor)
-            }
-        }
+        ServerIcon(server, iconBackground, iconColor)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            val live = if (server is ServerState.Running) stringResource(R.string.dashboard_badge_live, server.port) else null
-            val summary = remember(capabilities, live) {
-                capabilities.joinToString(" · ", prefix = if (live != null) "$live · " else "")
+            ServerTitle(title)
+            val summary = remember(capabilities, liveLabel) {
+                capabilities.joinToString(" · ", prefix = if (liveLabel != null) "$liveLabel · " else "")
             }
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            ServerTransition(summary, Modifier.fillMaxWidth(), Alignment.CenterStart) {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
         }
     }
 }
