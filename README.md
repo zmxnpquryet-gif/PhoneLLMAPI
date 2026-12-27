@@ -12,6 +12,7 @@ Native `llama.cpp` · Ollama-first REST API · OpenAI-compatible `/v1` · System
 [![Material 3 Expressive](https://img.shields.io/badge/Material%203%20Expressive-1.5.0-FF6D5A?style=flat-square)](#material-3-expressive-ui)
 [![llama.cpp](https://img.shields.io/badge/engine-llama.cpp%20master-111827?style=flat-square)](#native-llamacpp-engine)
 [![Vulkan](https://img.shields.io/badge/GPU-Vulkan%20with%20CPU%20fallback-AC162C?style=flat-square&logo=vulkan&logoColor=white)](#vulkan-gpu-acceleration)
+[![Patreon](https://img.shields.io/badge/Patreon-Support-F96854?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/zmxnpquryet)
 
 <sub><b>English</b> · <a href="README.ko.md">한국어</a></sub>
 
@@ -607,6 +608,14 @@ PhoneLLMAPI/
 - **Inference is fully on-device.** The only outbound network requests the app makes are GGUF downloads from the curated Hugging Face catalog or a direct URL you supply.
 - **Shizuku `am kill-all` is powerful.** It terminates other apps' background processes to free RAM for a large model; the app warns before you enable or trigger it.
 - **The diagnostic model is not a real LLM.** It returns deterministic, simulated output and is intended only for testing the API pipeline.
+
+---
+
+## Support
+
+PhoneLLMAPI is free and open source. If it puts an old phone to work for you, you can support development on [Patreon](https://www.patreon.com/zmxnpquryet).
+
+[![Support on Patreon](https://img.shields.io/badge/Patreon-Support-F96854?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/zmxnpquryet)
 
 ---
 

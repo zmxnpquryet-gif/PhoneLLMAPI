@@ -12,6 +12,7 @@
 [![Material 3 Expressive](https://img.shields.io/badge/Material%203%20Expressive-1.5.0-FF6D5A?style=flat-square)](#ui)
 [![llama.cpp](https://img.shields.io/badge/engine-llama.cpp%20master-111827?style=flat-square)](#네이티브-llamacpp-엔진)
 [![Vulkan](https://img.shields.io/badge/GPU-Vulkan%20with%20CPU%20fallback-AC162C?style=flat-square&logo=vulkan&logoColor=white)](#vulkan-gpu-가속)
+[![Patreon](https://img.shields.io/badge/Patreon-Support-F96854?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/zmxnpquryet)
 
 <sub><a href="README.md">English</a> · <b>한국어</b></sub>
 
@@ -397,6 +398,14 @@ PhoneLLMAPI/
 - **추론은 전부 온디바이스**입니다. 앱이 밖으로 내는 요청은 카탈로그의 Hugging Face GGUF 다운로드나 사용자가 지정한 직접 URL뿐입니다.
 - **Shizuku `am kill-all`은 강력한 명령**입니다. 큰 모델을 위해 다른 앱의 백그라운드 프로세스를 종료하므로, 켜거나 실행하기 전에 경고를 띄웁니다.
 - **진단 모델은 실제 LLM이 아닙니다.** 결정적 모의 출력이며 API 파이프라인 테스트용입니다.
+
+---
+
+## 후원
+
+PhoneLLMAPI는 무료 오픈 소스입니다. 남는 폰이 쓸모 있게 됐다면 [Patreon](https://www.patreon.com/zmxnpquryet)에서 개발을 후원할 수 있습니다.
+
+[![Patreon으로 후원](https://img.shields.io/badge/Patreon-Support-F96854?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/zmxnpquryet)
 
 ---
 
