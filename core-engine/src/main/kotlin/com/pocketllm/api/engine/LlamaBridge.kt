@@ -57,6 +57,14 @@ interface LlamaBridge {
 
     fun unloadModel(handle: Long)
 
+    /** Discard the idle context and its cache, retaining model weights and tuning. */
+    fun releaseInferenceContext(handle: Long): Boolean
+
+    /** Idempotent. Failure leaves the model loaded and the context retryable. */
+    fun ensureInferenceContext(handle: Long): Boolean
+
+    fun isContextReady(handle: Long): Boolean
+
     fun getModelMetadata(handle: Long): NativeModelMetadata
 
     fun updateThreads(handle: Long, decodeThreads: Int, prefillThreads: Int, bigCoreMask: Long)

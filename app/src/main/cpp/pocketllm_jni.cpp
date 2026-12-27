@@ -23,7 +23,9 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -277,12 +279,27 @@ struct LlamaSession {
     std::atomic<int32_t> prefill_threads{1};
 
     bool embeddings_enabled = false;
-    enum ggml_type kv_type = GGML_TYPE_F16;
-    enum llama_flash_attn_type flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+    // Normalized dimensions, pooling, offload, abort callback and last working FA/KV stage.
+    llama_context_params params = llama_context_default_params();
+    std::atomic_flag in_use = ATOMIC_FLAG_INIT;
+    std::atomic<bool> context_ready{false};
     int32_t n_ctx = 0;
     uint32_t n_batch = 0;
     uint32_t n_ubatch = 0;
     int32_t effective_gpu_layers = 0;
+
+    void clearKvCache() {
+        llama_synchronize(ctx);
+        if (auto mem = llama_get_memory(ctx)) llama_memory_clear(mem, true);
+        cached_tokens.clear();
+    }
+
+    bool ensureInferenceContext();
+    void releaseInferenceContext();
+    ~LlamaSession() {
+        releaseInferenceContext();
+        if (model) llama_model_free(model);
+    }
 };
 
 bool abortCallback(void* data) {
@@ -290,30 +307,85 @@ bool abortCallback(void* data) {
     return session != nullptr && session->cancel_flag.load(std::memory_order_acquire);
 }
 
-LlamaSession* asSession(jlong handle) {
-    if (handle == 0) {
-        return nullptr;
-    }
-    return reinterpret_cast<LlamaSession*>(static_cast<uintptr_t>(handle));
+// Opaque IDs cannot alias a later allocation at the same address. Each JNI call pins the
+// session until it returns, including cancellation and thermal updates racing an unload.
+std::mutex sessions_mutex;
+std::unordered_map<jlong, std::shared_ptr<LlamaSession>> sessions;
+jlong next_handle = 1;
+
+std::shared_ptr<LlamaSession> lookupSession(jlong handle) {
+    std::lock_guard<std::mutex> lock(sessions_mutex);
+    auto it = sessions.find(handle);
+    return it == sessions.end() ? nullptr : it->second;
 }
 
-void destroySession(LlamaSession* session) {
-    if (session == nullptr) {
-        return;
+// The engine serializes context operations. Reject overlapping/reentrant JNI calls defensively
+// instead of blocking a token callback. Cancellation and tuning only access session atomics.
+class ContextAccess {
+    std::shared_ptr<LlamaSession> owner;
+public:
+    explicit ContextAccess(jlong handle) : owner(lookupSession(handle)) {
+        if (owner && owner->in_use.test_and_set()) owner.reset();
     }
-    if (session->batch != nullptr) {
-        llama_batch_ext_free(session->batch);
-        session->batch = nullptr;
+    ContextAccess(const ContextAccess&) = delete;
+    ContextAccess& operator=(const ContextAccess&) = delete;
+    ~ContextAccess() {
+        if (owner) owner->in_use.clear();
     }
-    if (session->ctx != nullptr) {
-        llama_free(session->ctx);
-        session->ctx = nullptr;
+    LlamaSession* get() const { return owner.get(); }
+};
+
+void LlamaSession::releaseInferenceContext() {
+    context_ready.store(false);
+    if (ctx) llama_synchronize(ctx);
+    if (batch) llama_batch_ext_free(batch);
+    batch = nullptr;
+    if (ctx) llama_free(ctx);
+    ctx = nullptr;
+    std::vector<llama_token>().swap(cached_tokens);
+    cancel_flag.store(false);
+}
+
+bool LlamaSession::ensureInferenceContext() try {
+    if (ctx) return true;
+    cancel_flag.store(false);
+    auto candidate = params;
+    candidate.n_threads = decode_threads.load();
+    candidate.n_threads_batch = prefill_threads.load();
+
+    // Resume at the last successful stage. A quantized V cache can require flash attention.
+    // ENABLED+KV -> AUTO+KV -> AUTO+F16 -> DISABLED+F16. With FA off, only vary KV.
+    for (;;) {
+        std::unique_ptr<llama_context, decltype(&llama_free)> next(
+            llama_init_from_model(model, candidate), llama_free);
+        if (next) {
+            // llama_batch_ext_init uses throwing new. Publish neither object until both exist.
+            batch = llama_batch_ext_init(next.get());
+            if (!batch) return false;
+            ctx = next.release();
+            n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+            n_batch = llama_n_batch(ctx);
+            n_ubatch = llama_n_ubatch(ctx);
+            params = candidate;
+            context_ready.store(true);
+            return true;
+        }
+        __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                            "context init failed (flash_attn=%d, kv_type=%d)",
+                            static_cast<int>(candidate.flash_attn_type), static_cast<int>(candidate.type_k));
+        if (candidate.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_ENABLED) {
+            candidate.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+        } else if (candidate.type_k != GGML_TYPE_F16) {
+            candidate.type_k = candidate.type_v = GGML_TYPE_F16;
+        } else if (candidate.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_AUTO) {
+            candidate.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        } else {
+            return false;
+        }
     }
-    if (session->model != nullptr) {
-        llama_model_free(session->model);
-        session->model = nullptr;
-    }
-    delete session;
+} catch (const std::exception& e) {
+    __android_log_print(ANDROID_LOG_ERROR, kLogTag, "context or batch init: %s", e.what());
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -925,8 +997,8 @@ std::string readModelDecisionType(const llama_model* model) {
     return std::string(type_buf);
 }
 
-std::array<std::string, 16> collectModelMetadata(LlamaSession* session) {
-    std::array<std::string, 16> fields{};
+std::array<std::string, 20> collectModelMetadata(LlamaSession* session) {
+    std::array<std::string, 20> fields{};
     if (session == nullptr || session->model == nullptr) {
         return fields;
     }
@@ -998,6 +1070,13 @@ std::array<std::string, 16> collectModelMetadata(LlamaSession* session) {
         fields[14] = tokenToSpecialPiece(vocab, llama_vocab_mask(vocab));
     }
     fields[15] = std::to_string(session->effective_gpu_layers);
+    // First-layer geometry is an estimate for heterogeneous attention architectures.
+    if (llama_model_n_layer(model) > 0) {
+        fields[16] = std::to_string(llama_model_n_head(model));
+        fields[17] = std::to_string(llama_model_n_head_kv(model));
+    }
+    fields[18] = std::to_string(session->n_ctx);
+    fields[19] = ggml_type_name(session->params.type_k);
     return fields;
 }
 
@@ -1038,7 +1117,7 @@ JNIEXPORT jstring JNICALL JNI_FN(nativeGetBackendInfo)(JNIEnv* env, jobject /*th
 JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     JNIEnv* env, jobject /*thiz*/, jstring path, jint n_ctx, jint n_batch, jint n_ubatch,
     jint decode_threads, jint prefill_threads, jint kv_cache_type, jboolean flash_attn,
-    jboolean use_mmap, jlong big_core_mask, jboolean embeddings_enabled, jint gpu_layers) {
+    jboolean use_mmap, jlong big_core_mask, jboolean embeddings_enabled, jint gpu_layers) try {
     if (path == nullptr) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "nativeLoadModel: null path");
         return 0;
@@ -1064,6 +1143,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     model_params.use_extra_bufts = true; // enables runtime weight repacking when available
 
     const int64_t load_start = nowNs();
+    auto session = std::make_shared<LlamaSession>();
     llama_model* model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (model == nullptr) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag,
@@ -1071,7 +1151,6 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
         return 0;
     }
 
-    auto* session = new LlamaSession();
     session->model = model;
     session->vocab = llama_model_get_vocab(model);
     session->big_core_mask.store(static_cast<uint64_t>(big_core_mask),
@@ -1091,32 +1170,6 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
 
     const ggml_type requested_kv = kvTypeFromCode(kv_cache_type);
     const bool wants_flash = flash_attn == JNI_TRUE;
-
-    // Try configurations in order of preference. Flash attention combined with a quantized V
-    // cache is rejected by some ggml backends, so fall back gracefully:
-    //   ENABLED+KV -> AUTO+KV -> AUTO+F16 -> DISABLED+F16.
-    std::array<enum llama_flash_attn_type, 4> fa_stages{};
-    std::array<ggml_type, 4> kv_stages{};
-    int stage_count = 0;
-    if (wants_flash) {
-        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_ENABLED;
-        kv_stages[stage_count++] = requested_kv;
-        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_AUTO;
-        kv_stages[stage_count++] = requested_kv;
-        if (requested_kv != GGML_TYPE_F16) {
-            fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_AUTO;
-            kv_stages[stage_count++] = GGML_TYPE_F16;
-        }
-        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_DISABLED;
-        kv_stages[stage_count++] = GGML_TYPE_F16;
-    } else {
-        fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_DISABLED;
-        kv_stages[stage_count++] = requested_kv;
-        if (requested_kv != GGML_TYPE_F16) {
-            fa_stages[stage_count] = LLAMA_FLASH_ATTN_TYPE_DISABLED;
-            kv_stages[stage_count++] = GGML_TYPE_F16;
-        }
-    }
 
     int32_t req_ctx = n_ctx > 0 ? n_ctx : 0;
     int32_t req_batch = n_batch > 0 ? n_batch : 512;
@@ -1150,64 +1203,19 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
     session->decode_threads.store(req_decode_threads, std::memory_order_release);
     session->prefill_threads.store(req_prefill_threads, std::memory_order_release);
 
-    llama_context* ctx = nullptr;
-    enum llama_flash_attn_type used_fa = fa_stages[0];
-    ggml_type used_kv = kv_stages[0];
-    for (int stage = 0; stage < stage_count; ++stage) {
-        llama_context_params ctx_params = llama_context_default_params();
-        ctx_params.n_ctx = static_cast<uint32_t>(req_ctx);
-        ctx_params.n_batch = static_cast<uint32_t>(req_batch);
-        ctx_params.n_ubatch = static_cast<uint32_t>(req_ubatch);
-        ctx_params.n_threads = req_decode_threads;
-        ctx_params.n_threads_batch = req_prefill_threads;
-        ctx_params.embeddings = session->embeddings_enabled;
-        ctx_params.offload_kqv = effective_gpu_layers != 0;
-        if (is_marker_decision) {
-            ctx_params.pooling_type = LLAMA_POOLING_TYPE_NONE;
-        }
-        ctx_params.no_perf = true;
-        ctx_params.flash_attn_type = fa_stages[stage];
-        ctx_params.type_k = kv_stages[stage];
-        ctx_params.type_v = kv_stages[stage];
-        ctx_params.abort_callback = &abortCallback;
-        ctx_params.abort_callback_data = session;
-
-        ctx = llama_init_from_model(model, ctx_params);
-        if (ctx != nullptr) {
-            used_fa = fa_stages[stage];
-            used_kv = kv_stages[stage];
-            break;
-        }
-        __android_log_print(ANDROID_LOG_WARN, kLogTag,
-                            "nativeLoadModel: context init failed (flash_attn=%d, kv_type=%d), "
-                            "trying next fallback",
-                            static_cast<int>(fa_stages[stage]), static_cast<int>(kv_stages[stage]));
-    }
-
-    if (ctx == nullptr) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                            "nativeLoadModel: unable to create llama context for %s",
-                            model_path.c_str());
-        destroySession(session);
-        return 0;
-    }
-
-    session->ctx = ctx;
-    session->flash_attn_type = used_fa;
-    session->kv_type = used_kv;
-    session->n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
-    session->n_batch = llama_n_batch(ctx);
-    session->n_ubatch = llama_n_ubatch(ctx);
-
-    // Read back the actually active context configuration early so every later path
-    // (thread updates, KV cache, generation) sees identical values.
-    session->batch = llama_batch_ext_init(ctx);
-    if (session->batch == nullptr) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                            "nativeLoadModel: llama_batch_ext_init failed");
-        destroySession(session);
-        return 0;
-    }
+    auto& params = session->params;
+    params.n_ctx = static_cast<uint32_t>(req_ctx);
+    params.n_batch = static_cast<uint32_t>(req_batch);
+    params.n_ubatch = static_cast<uint32_t>(req_ubatch);
+    params.embeddings = session->embeddings_enabled;
+    params.offload_kqv = effective_gpu_layers != 0;
+    if (is_marker_decision) params.pooling_type = LLAMA_POOLING_TYPE_NONE;
+    params.no_perf = true;
+    params.flash_attn_type = wants_flash ? LLAMA_FLASH_ATTN_TYPE_ENABLED : LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    params.type_k = params.type_v = requested_kv;
+    params.abort_callback = &abortCallback;
+    params.abort_callback_data = session.get();
+    if (!session->ensureInferenceContext()) return 0;
 
     const int64_t load_end = nowNs();
     __android_log_print(
@@ -1216,26 +1224,52 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeLoadModel)(
         "n_threads=%d/%d, kv_type=%d, flash_attn=%d, mmap=%d, gpu_layers=%d)",
         model_path.c_str(), static_cast<double>(load_end - load_start) / 1.0e6,
         session->n_ctx, session->n_batch, session->n_ubatch, req_decode_threads,
-        req_prefill_threads, static_cast<int>(used_kv), static_cast<int>(used_fa),
+        req_prefill_threads, static_cast<int>(params.type_k), static_cast<int>(params.flash_attn_type),
         use_mmap == JNI_TRUE ? 1 : 0, static_cast<int>(effective_gpu_layers));
 
-    return static_cast<jlong>(reinterpret_cast<uintptr_t>(session));
+    std::lock_guard<std::mutex> lock(sessions_mutex);
+    const jlong handle = next_handle++;
+    sessions.emplace(handle, session);
+    return handle;
+} catch (const std::exception& e) {
+    __android_log_print(ANDROID_LOG_ERROR, kLogTag, "model init: %s", e.what());
+    return 0;
 }
 
-JNIEXPORT void JNICALL JNI_FN(nativeUnloadModel)(JNIEnv* /*env*/, jobject /*thiz*/,
-                                                 jlong handle) {
-    LlamaSession* session = asSession(handle);
-    if (session == nullptr) {
-        return;
+JNIEXPORT void JNICALL JNI_FN(nativeUnloadModel)(JNIEnv*, jobject, jlong handle) {
+    std::shared_ptr<LlamaSession> session;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex);
+        auto it = sessions.find(handle);
+        if (it == sessions.end()) return;
+        session = std::move(it->second);
+        sessions.erase(it);
     }
-    // Make sure a concurrent decode aborts before we free its context/model.
-    session->cancel_flag.store(true, std::memory_order_release);
-    destroySession(session);
+    // Destruction happens outside the registry lock, after the last outstanding call returns.
+    session->cancel_flag.store(true);
+}
+
+JNIEXPORT jboolean JNICALL JNI_FN(nativeReleaseInferenceContext)(JNIEnv*, jobject, jlong handle) {
+    ContextAccess access(handle);
+    if (!access.get()) return JNI_FALSE;
+    access.get()->releaseInferenceContext();
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_FN(nativeEnsureInferenceContext)(JNIEnv*, jobject, jlong handle) {
+    ContextAccess access(handle);
+    return access.get() && access.get()->ensureInferenceContext();
+}
+
+JNIEXPORT jboolean JNICALL JNI_FN(nativeIsContextReady)(JNIEnv*, jobject, jlong handle) {
+    auto session = lookupSession(handle);
+    return session && session->context_ready.load();
 }
 
 JNIEXPORT jobjectArray JNICALL JNI_FN(nativeGetModelMetadata)(JNIEnv* env, jobject /*thiz*/,
                                                               jlong handle) {
-    const std::array<std::string, 16> fields = collectModelMetadata(asSession(handle));
+    ContextAccess access(handle);
+    const auto fields = collectModelMetadata(access.get());
     jclass string_class = env->FindClass("java/lang/String");
     if (string_class == nullptr) {
         return nullptr;
@@ -1263,8 +1297,8 @@ JNIEXPORT jobjectArray JNICALL JNI_FN(nativeGetModelMetadata)(JNIEnv* env, jobje
 JNIEXPORT void JNICALL JNI_FN(nativeUpdateThreads)(JNIEnv* /*env*/, jobject /*thiz*/,
                                                    jlong handle, jint decode_threads,
                                                    jint prefill_threads, jlong big_core_mask) {
-    LlamaSession* session = asSession(handle);
-    if (session == nullptr || session->ctx == nullptr) {
+    auto session = lookupSession(handle);
+    if (session == nullptr) {
         return;
     }
     // Do not call llama_set_n_threads() here: this function can be invoked from another thread
@@ -1285,22 +1319,19 @@ JNIEXPORT void JNICALL JNI_FN(nativeUpdateThreads)(JNIEnv* /*env*/, jobject /*th
 
 JNIEXPORT void JNICALL JNI_FN(nativeClearKvCache)(JNIEnv* /*env*/, jobject /*thiz*/,
                                                   jlong handle) {
-    LlamaSession* session = asSession(handle);
+    ContextAccess access(handle);
+    LlamaSession* session = access.get();
     if (session == nullptr || session->ctx == nullptr) {
         return;
     }
-    llama_synchronize(session->ctx);
-    llama_memory_t mem = llama_get_memory(session->ctx);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    session->clearKvCache();
     session->cancel_flag.store(false, std::memory_order_release);
 }
 
 JNIEXPORT jint JNICALL JNI_FN(nativeGetKvCacheTokenCount)(JNIEnv* /*env*/, jobject /*thiz*/,
                                                           jlong handle) {
-    LlamaSession* session = asSession(handle);
+    ContextAccess access(handle);
+    LlamaSession* session = access.get();
     if (session == nullptr) {
         return 0;
     }
@@ -1312,7 +1343,7 @@ JNIEXPORT jint JNICALL JNI_FN(nativeGetKvCacheTokenCount)(JNIEnv* /*env*/, jobje
 JNIEXPORT jstring JNICALL JNI_FN(nativeApplyChatTemplate)(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jobjectArray roles, jobjectArray contents,
     jboolean add_assistant) {
-    LlamaSession* session = asSession(handle);
+    auto session = lookupSession(handle);
     if (session == nullptr || session->model == nullptr) {
         return nullptr;
     }
@@ -1392,7 +1423,8 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
         return result;
     };
 
-    LlamaSession* session = asSession(handle);
+    ContextAccess access(handle);
+    LlamaSession* session = access.get();
     if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
         session->vocab == nullptr || session->batch == nullptr) {
         return makeStats(0, 0, 0, 0, 0, false, true);
@@ -1503,6 +1535,8 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
     std::vector<llama_token>& cached = session->cached_tokens;
     llama_memory_t mem = llama_get_memory(ctx);
 
+    // The preceding call may have returned without reading its final logits.
+    if (!cached.empty()) llama_synchronize(ctx);
     size_t common = 0;
     {
         const size_t max_common = std::min(cached.size(), prompt_tokens.size());
@@ -1524,7 +1558,7 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
                 cached.resize(common);
             }
         } else {
-            if (mem != nullptr) {
+            if (mem != nullptr && !cached.empty()) {
                 llama_memory_clear(mem, true);
             }
             cached.clear();
@@ -1591,10 +1625,7 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
                                     rc, offset, chunk);
             }
             // A failed/aborted llama_process can leave partially-applied KV state, so reset it.
-            if (mem != nullptr) {
-                llama_memory_clear(mem, true);
-            }
-            cached.clear();
+            session->clearKvCache();
             break;
         }
         cached.insert(cached.end(),
@@ -1900,10 +1931,7 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
                                         "nativeGenerateStream: token decode failed (rc=%d)",
                                         rc);
                 }
-                if (mem != nullptr) {
-                    llama_memory_clear(mem, true);
-                }
-                cached.clear();
+                session->clearKvCache();
                 break;
             }
             cached.insert(cached.end(), step_tokens.begin(), step_tokens.end());
@@ -1938,7 +1966,7 @@ JNIEXPORT jlongArray JNICALL JNI_FN(nativeGenerateStream)(
 }
 
 JNIEXPORT void JNICALL JNI_FN(nativeCancel)(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
-    LlamaSession* session = asSession(handle);
+    auto session = lookupSession(handle);
     if (session == nullptr) {
         return;
     }
@@ -1947,12 +1975,14 @@ JNIEXPORT void JNICALL JNI_FN(nativeCancel)(JNIEnv* /*env*/, jobject /*thiz*/, j
 
 JNIEXPORT jfloatArray JNICALL JNI_FN(nativeEmbed)(JNIEnv* env, jobject /*thiz*/, jlong handle,
                                                   jbyteArray text_utf8) {
-    LlamaSession* session = asSession(handle);
+    ContextAccess access(handle);
+    LlamaSession* session = access.get();
     if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
         session->vocab == nullptr || session->batch == nullptr) {
         return emptyFloatArray(env);
     }
 
+    session->cancel_flag.store(false, std::memory_order_release);
     const llama_vocab* vocab = session->vocab;
     llama_context* ctx = session->ctx;
     llama_batch_ext* batch = session->batch;
@@ -2011,11 +2041,7 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeEmbed)(JNIEnv* env, jobject /*thiz*/,
 
     // Switch to embedding output and start from a clean KV cache / prefix state.
     llama_set_embeddings(ctx, true);
-    llama_memory_t mem = llama_get_memory(ctx);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    if (!session->cached_tokens.empty()) session->clearKvCache();
 
     bool ok = true;
     llama_batch_ext_clear(batch);
@@ -2125,10 +2151,7 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeEmbed)(JNIEnv* env, jobject /*thiz*/,
     // Restore the context to its configured mode and drop the embedding pass's KV entries so
     // the next generation starts with a cache that matches cached_tokens (empty).
     llama_set_embeddings(ctx, session->embeddings_enabled);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    session->clearKvCache();
 
     if (result == nullptr) {
         return emptyFloatArray(env);
@@ -2139,7 +2162,8 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeEmbed)(JNIEnv* env, jobject /*thiz*/,
 JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreNextTokenLogits)(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jbyteArray prompt_utf8,
     jobjectArray label_candidates) {
-    LlamaSession* session = asSession(handle);
+    ContextAccess access(handle);
+    LlamaSession* session = access.get();
     if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
         session->vocab == nullptr || session->batch == nullptr || label_candidates == nullptr) {
         return emptyFloatArray(env);
@@ -2177,11 +2201,7 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreNextTokenLogits)(
     trimPromptTokens(vocab, tokens, n_ctx, 2);
 
     llama_set_embeddings(ctx, false);
-    llama_memory_t mem = llama_get_memory(ctx);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    if (!session->cached_tokens.empty()) session->clearKvCache();
 
     bool ok = true;
     size_t offset = 0;
@@ -2250,10 +2270,7 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreNextTokenLogits)(
     }
 
     llama_set_embeddings(ctx, session->embeddings_enabled);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    session->clearKvCache();
 
     if (out.empty()) {
         return emptyFloatArray(env);
@@ -2269,7 +2286,8 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreNextTokenLogits)(
 JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreMarkerEmbeddings)(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jbyteArray prompt_utf8,
     jint column_index, jint /*max_head_tokens*/) {
-    LlamaSession* session = asSession(handle);
+    ContextAccess access(handle);
+    LlamaSession* session = access.get();
     if (session == nullptr || session->ctx == nullptr || session->model == nullptr ||
         session->vocab == nullptr || session->batch == nullptr) {
         return emptyFloatArray(env);
@@ -2331,11 +2349,7 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreMarkerEmbeddings)(
     }
 
     llama_set_embeddings(ctx, true);
-    llama_memory_t mem = llama_get_memory(ctx);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    if (!session->cached_tokens.empty()) session->clearKvCache();
 
     bool ok = true;
     llama_batch_ext_clear(batch);
@@ -2381,10 +2395,7 @@ JNIEXPORT jfloatArray JNICALL JNI_FN(nativeScoreMarkerEmbeddings)(
     }
 
     llama_set_embeddings(ctx, session->embeddings_enabled);
-    if (mem != nullptr) {
-        llama_memory_clear(mem, true);
-    }
-    session->cached_tokens.clear();
+    session->clearKvCache();
 
     if (out.empty()) {
         return emptyFloatArray(env);

@@ -6,14 +6,20 @@ import com.pocketllm.api.protocol.systemone.SystemOneQuestion
 import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonObject
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -45,6 +51,12 @@ class EngineSuiteTest {
         var markerScoresOverride: FloatArray? = null
         var failGpuLoads: Boolean = false
         val loadAttempts = mutableListOf<Int>()
+        val releases = AtomicInteger()
+        val recreations = AtomicInteger()
+        var failRecreation = false
+        var onGenerate: () -> Unit = {}
+        var onRecreate: () -> Unit = {}
+        private var ready = false
         private var kvTokens = 0
         private val cancelled = AtomicBoolean(false)
 
@@ -53,11 +65,31 @@ class EngineSuiteTest {
         override fun loadModel(path: String, config: ModelLoadConfig): Long {
             loadAttempts.add(config.gpuLayers)
             if (failGpuLoads && config.gpuLayers != 0) return 0L
+            ready = true
             return 42L
         }
         override fun unloadModel(handle: Long) {
             unloadCalls.incrementAndGet()
+            ready = false
             kvTokens = 0
+        }
+
+        override fun releaseInferenceContext(handle: Long): Boolean {
+            check(ready)
+            releases.incrementAndGet()
+            ready = false
+            kvTokens = 0
+            return true
+        }
+
+        override fun isContextReady(handle: Long) = ready
+
+        override fun ensureInferenceContext(handle: Long): Boolean {
+            check(!ready)
+            onRecreate()
+            recreations.incrementAndGet()
+            ready = !failRecreation
+            return ready
         }
 
         override fun getModelMetadata(handle: Long): NativeModelMetadata = metadataOverride ?: NativeModelMetadata(
@@ -98,6 +130,8 @@ class EngineSuiteTest {
             params: NativeGenParams,
             callback: NativeTokenCallback,
         ): NativeGenStats {
+            check(ready)
+            onGenerate()
             lastPromptRendered = promptUtf8.toString(Charsets.UTF_8)
             lastGenParams = params
             cancelled.set(false)
@@ -111,11 +145,12 @@ class EngineSuiteTest {
                     break
                 }
             }
+            val cold = kvTokens == 0
             kvTokens = 20 + emitted
             return NativeGenStats(
                 promptTokens = 20,
                 completionTokens = emitted,
-                kvReusedTokens = kvReused,
+                kvReusedTokens = if (recreations.get() > 0 && cold) 0 else kvReused,
                 promptEvalDurationNs = 25_000_000L,
                 evalDurationNs = 50_000_000L,
                 stoppedByEog = !cancelled.get(),
@@ -128,7 +163,10 @@ class EngineSuiteTest {
             cancelCalls.incrementAndGet()
         }
 
-        override fun embed(handle: Long, textUtf8: ByteArray): FloatArray = floatArrayOf(0.6f, 0.8f)
+        override fun embed(handle: Long, textUtf8: ByteArray): FloatArray {
+            check(ready)
+            return floatArrayOf(0.6f, 0.8f)
+        }
 
         override fun scoreNextTokenLogits(
             handle: Long,
@@ -497,7 +535,9 @@ class EngineSuiteTest {
                 ),
             ),
         )
+        assertTrue(engine.releaseInferenceContext())
         val res = engine.evaluateDecision(req)
+        assertEquals(1, bridge.recreations.get())
         assertEquals("bug", res.answers["label"]?.choice)
         assertEquals(64, res.inputTokens)
         assertTrue((res.answers["label"]?.probabilities?.get("bug") ?: 0.0) > 0.9)
@@ -527,7 +567,9 @@ class EngineSuiteTest {
                 ),
             ),
         )
+        assertTrue(engine.releaseInferenceContext())
         val layaRes = engine.evaluateDecision(layaReq)
+        assertEquals(2, bridge.recreations.get())
         assertTrue((layaRes.answers["urgent"]?.noul ?: 1.0) < 0.2)
     }
 
@@ -545,5 +587,182 @@ class EngineSuiteTest {
             listOf(999, 64, 32, 16, 8, 0),
             bridge.loadAttempts,
         )
+    }
+
+    @Test
+    fun `idle release preserves weights and tuning, retries failed recreation and reuses only warm KV`() = runTest {
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        manager.registerModels(listOf(model))
+        val request = GenerationRequest(model.id, prompt = "repeat", rawPrompt = true)
+        suspend fun reused() = manager.generate(request, Long.MAX_VALUE).toList()
+            .filterIsInstance<GenerationEvent.Done>().single().metrics.kvCacheReusedTokens
+
+        reused()
+        assertEquals(12, reused())
+        val warmEstimate = manager.loadedModel.value!!.estimatedRamBytes
+        assertTrue(manager.loadedModel.value!!.kvCacheTokens > 0)
+        manager.releaseInferenceContext()
+        manager.releaseInferenceContext()
+        manager.clearKvCache()
+        manager.applyThermalThreadBudget(2, 3, 0xFL)
+        manager.ensureLoaded(model.id, keepAliveMs = Long.MAX_VALUE)
+        assertEquals(0, manager.loadedModel.value!!.kvCacheTokens)
+        assertEquals(1, bridge.releases.get())
+        assertTrue(manager.loadedModel.value!!.estimatedRamBytes < warmEstimate)
+        assertEquals(0, bridge.clearKvCalls.get())
+        assertEquals(0, bridge.recreations.get())
+        assertEquals(2, bridge.lastDecodeThreads)
+        bridge.failRecreation = true
+        assertFailsWith<ModelLoadException> { reused() }
+        assertEquals(InferenceState.MODEL_LOADED_CONTEXT_RELEASED, manager.inferenceState)
+        bridge.failRecreation = false
+        assertEquals(0, reused())
+        assertEquals(warmEstimate, manager.loadedModel.value!!.estimatedRamBytes)
+        assertEquals(12, reused())
+        manager.releaseInferenceContext()
+        manager.embed(model.id, listOf("x", "y"), keepAliveMs = 0)
+        assertEquals(3, bridge.recreations.get())
+        assertEquals(1, bridge.loadAttempts.size)
+        assertEquals(1, bridge.unloadCalls.get())
+        assertEquals(InferenceState.UNLOADED, manager.inferenceState)
+        manager.shutdown()
+    }
+
+    @Test
+    fun `RAM estimate uses native fallback and grouped query dimensions`() {
+        val metadata = NativeModelMetadata(
+            layerCount = 5, embeddingDim = 64, attentionHeads = 8, kvHeads = 4,
+            effectiveContextLength = 65_536, effectiveKvCacheType = KvCacheType.F16,
+        )
+        val estimate = RamBudgetAdvisor.estimateLoaded(testGgufDescriptor(), ModelLoadConfig(), metadata)
+        assertEquals(40L * 1024 * 1024, estimate.kvCacheBytes)
+    }
+
+    @Test
+    fun `pressure requires idle time and hysteresis, cooldown protects the recreated context`() = runTest {
+        val engine = LlamaCppEngine(FakeLlamaBridge())
+        val info = engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+        val policy = IdleMemoryPolicy(info, 0)
+        val ok = MemoryReading(8_000_000_000, 3_000_000_000, thresholdBytes = 400_000_000)
+        val tight = ok.copy(availableBytes = 650_000_000)
+        val borderline = ok.copy(availableBytes = 850_000_000)
+        fun action(now: Long, reading: MemoryReading) = policy.decide(now, reading, ready = true, pinned = false)
+        assertEquals(MemoryAction.KEEP, action(10_000, tight))
+        assertEquals(MemoryAction.RELEASE_CONTEXT, action(30_000, borderline))
+        assertEquals(MemoryAction.KEEP, action(40_000, ok))
+        assertEquals(MemoryAction.KEEP, action(50_000, borderline))
+        policy.onTrim(50_000, critical = false)
+        assertEquals(MemoryAction.RELEASE_CONTEXT, action(51_000, ok))
+        policy.onReleased(51_000)
+        policy.onIdle(60_000, ready = true, info = info)
+        assertEquals(MemoryAction.KEEP, action(120_000, tight))
+        assertEquals(MemoryAction.RELEASE_CONTEXT, action(150_000, tight))
+        policy.onReleased(150_000)
+        val critical = tight.copy(lowMemory = true)
+        assertEquals(MemoryAction.KEEP, policy.decide(151_000, critical, ready = false, pinned = false))
+        assertEquals(MemoryAction.KEEP, policy.decide(170_000, critical, ready = false, pinned = true))
+        assertEquals(MemoryAction.UNLOAD_MODEL, policy.decide(170_000, critical, ready = false, pinned = false))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `memory monitor rechecks pressure after context release and honors keep alive expiry`() = runTest {
+        val bridge = FakeLlamaBridge()
+        var memory = MemoryReading()
+        val manager = ModelLifecycleManager(
+            bridge, scope = backgroundScope, memoryProvider = { memory },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            elapsedMs = { testScheduler.currentTime },
+        )
+        val model = testGgufDescriptor()
+        manager.registerModels(listOf(model))
+        manager.generate(GenerationRequest(model.id, prompt = "hello"), keepAliveMs = 60_000).toList()
+        manager.onMemoryPressure(critical = true)
+        testScheduler.runCurrent()
+        assertEquals(0, manager.loadedModel.value?.kvCacheTokens)
+        assertEquals(1, bridge.releases.get())
+        testScheduler.advanceTimeBy(45_000)
+        assertEquals(0, bridge.unloadCalls.get())
+        testScheduler.advanceTimeBy(16_000)
+        assertNull(manager.loadedModel.value)
+        manager.ensureLoaded(model.id)
+        assertEquals(1, bridge.unloadCalls.get())
+        memory = MemoryReading(lowMemory = true)
+        testScheduler.advanceTimeBy(16_000)
+        assertEquals(InferenceState.MODEL_LOADED_CONTEXT_RELEASED, manager.inferenceState)
+        testScheduler.advanceTimeBy(31_000)
+        assertNull(manager.loadedModel.value)
+        manager.unloadCurrent()
+        assertEquals(2, bridge.unloadCalls.get())
+    }
+
+    @Test
+    fun `cancel signal does not release the context until blocking native work returns`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val exit = CountDownLatch(1)
+        val bridge = FakeLlamaBridge().apply {
+            onGenerate = {
+                entered.complete(Unit)
+                check(exit.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val sampled = CompletableDeferred<Unit>()
+        val manager = ModelLifecycleManager(bridge, memoryProvider = {
+            sampled.complete(Unit)
+            MemoryReading(lowMemory = true)
+        })
+        val model = testGgufDescriptor()
+        manager.registerModels(listOf(model))
+        val engine = manager.ensureLoaded(model.id).first as LlamaCppEngine
+        val generation = launch {
+            manager.generate(GenerationRequest(model.id, prompt = "test")).toList()
+        }
+        withTimeout(5_000) { entered.await() }
+        generation.cancel()
+        engine.cancelCurrent()
+        manager.onMemoryPressure(critical = true)
+        withTimeout(5_000) { sampled.await() }
+        val unload = async(start = CoroutineStart.UNDISPATCHED) { manager.unloadCurrent() }
+        try {
+            assertFalse(engine.releaseInferenceContext())
+            assertEquals(InferenceState.GENERATING, manager.inferenceState)
+            assertTrue(bridge.cancelCalls.get() > 0)
+            assertEquals(0, bridge.releases.get())
+            assertEquals(0, bridge.unloadCalls.get())
+        } finally {
+            exit.countDown()
+        }
+        generation.join()
+        unload.await()
+        assertEquals(1, bridge.unloadCalls.get())
+        manager.shutdown()
+    }
+
+    @Test
+    fun `concurrent callers share one context recreation`() = runBlocking {
+        val bridge = FakeLlamaBridge()
+        val engine = LlamaCppEngine(bridge)
+        engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+        engine.releaseInferenceContext()
+        val entered = CompletableDeferred<Unit>()
+        val exit = CountDownLatch(1)
+        bridge.onRecreate = {
+            entered.complete(Unit)
+            check(exit.await(5, TimeUnit.SECONDS))
+        }
+        val first = async { engine.embed(listOf("first")) }
+        withTimeout(5_000) { entered.await() }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { engine.embed(listOf("second")) }
+        try {
+            assertEquals(InferenceState.CONTEXT_RECREATING, engine.inferenceState)
+            assertFalse(engine.releaseInferenceContext())
+        } finally {
+            exit.countDown()
+        }
+        awaitAll(first, second)
+        assertEquals(1, bridge.recreations.get())
+        engine.unloadModel()
     }
 }

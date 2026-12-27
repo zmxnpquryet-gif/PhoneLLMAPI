@@ -60,6 +60,7 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 - **Runtime CPU dispatch** — built with `GGML_BACKEND_DL`, `GGML_CPU_ALL_VARIANTS`, and `GGML_CPU_REPACK`, so `ggml-cpu` backend modules are compiled for several ARM64 instruction-set levels (ARMv8.0 up to ARMv9.x with dotprod / i8mm) plus x86_64 variants when built with `-PincludeX86=true`. The best module for the current SoC is loaded at runtime.
 - **KV cache options** — `Q8_0`, `Q4_0`, or `F16`, with Flash Attention and automatic multi-stage fallback.
 - **KV-cache prefix reuse** (`llama_memory_seq_rm`) to cut time-to-first-token across multi-turn conversations.
+- **Idle memory management** keeps prefixes warm under normal conditions. Under pressure, the app frees the idle context and rebuilds it on the next inference. If Android still reports critically low memory, the app may unload the weights unless `keep_alive` is indefinite.
 - **Heterogeneous CPU awareness** — detects prime / performance / efficiency clusters, sets separate decode and prefill thread budgets, and scales them with thermal headroom.
 - **Correct streaming** — UTF-8-boundary-safe token streaming, stop-sequence filtering, and a GBNF JSON grammar for JSON mode.
 - **16 KB page-size ready** — `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES` in the native build, with 16 KB-aligned release ELF output for Android 15+ devices.

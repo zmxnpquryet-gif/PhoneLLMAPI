@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -56,11 +55,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  - Run a 5-second health monitor loop that adapts decode/prefill thread budgets, renews the
  *    WakeLock every 15 minutes and keeps the notification live.
  *  - On [ACTION_STOP] / [onDestroy], tear everything down in order and leave the foreground state.
- *  - On [onTrimMemory] under critical memory pressure, drop the KV cache without crashing.
  *
  * The service never calls `ModelLifecycleManager.shutdown()`: that call is terminal for the
- * container. Stopping the server only clears the KV cache; the loaded model releases itself via
- * keep-alive expiry, so the user can start the server again in the same process.
+ * container. After the server stops, the application's keep-alive and memory policies still
+ * govern the loaded model and its context.
  */
 class LlmServerForegroundService : Service() {
 
@@ -195,20 +193,6 @@ class LlmServerForegroundService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(TAG, "Foreground service timed out (startId=$startId, fgsType=$fgsType); stopping")
         handleStop()
-    }
-
-    /**
-     * Free the KV cache immediately when the process is under critical memory pressure. The
-     * loaded model itself is left to the lifecycle manager (unloading it here would race with
-     * in-flight requests); this call only releases the KV buffers and never throws.
-     */
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-            val c = runCatching { app.container }.getOrNull() ?: return
-            runCatching { c.lifecycle.clearKvCache() }
-                .onFailure { Log.w(TAG, "clearKvCache failed at trim level $level", it) }
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -561,10 +545,8 @@ class LlmServerForegroundService : Service() {
                 val c = app.container
                 val settings = c.settingsRepository.settings.value
 
-                // Always safe: drop KV cache memory without unloading the model or cancelling
-                // in-flight generation.
-                runCatching { withContext(Dispatchers.Default) { c.lifecycle.clearKvCache() } }
-                    .onFailure { Log.w(TAG, "clearKvCache failed during reclaim", it) }
+                // Explicit reclaim waits for the scheduler slot and retains the model.
+                c.lifecycle.releaseInferenceContext()
 
                 // Optional Shizuku page-cache reclaim. Only attempted when turbo is enabled; a
                 // failure simply means no extra RAM could be freed.
@@ -649,12 +631,9 @@ class LlmServerForegroundService : Service() {
         runCatching { withTimeoutOrNull(SHIZUKU_RELEASE_TIMEOUT_MS) { c.shizukuManager.releaseBoost() } }
             .onFailure { Log.w(TAG, "Shizuku release failed", it) }
 
-        // 4. Free KV cache memory. The model stays governed by keep-alive expiry; shutdown() is
-        //    deliberately not called because it is terminal for the container.
-        runCatching { withContext(Dispatchers.Default) { c.lifecycle.clearKvCache() } }
-            .onFailure { Log.w(TAG, "KV cache clear failed", it) }
+        // Keep the model and prefix under the application's memory and keep-alive policy.
 
-        // 5. Release CPU / Wi-Fi low-latency / multicast locks.
+        // 4. Release CPU / Wi-Fi low-latency / multicast locks.
         runCatching { withContext(Dispatchers.Default) { c.wakeLockManager.release() } }
             .onFailure { Log.w(TAG, "WakeLock release failed", it) }
 

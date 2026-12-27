@@ -58,6 +58,7 @@
 - **런타임 CPU 디스패치** — `GGML_BACKEND_DL` · `GGML_CPU_ALL_VARIANTS` · `GGML_CPU_REPACK` 빌드로 ARM64 ISA 단계별(ARMv8.0 ~ ARMv9.x dotprod/i8mm) 및 x86_64(`-PincludeX86=true`) `ggml-cpu` 모듈을 만들어 두고 기기 SoC에 맞는 모듈을 런타임에 고릅니다.
 - **KV 캐시** — `Q8_0` / `Q4_0` / `F16`, Flash Attention 자동 폴백.
 - **KV 캐시 프리픽스 재사용**(`llama_memory_seq_rm`)으로 멀티턴 TTFT 절감.
+- **유휴 메모리 관리** — 평소에는 프리픽스를 재사용하고 메모리가 부족하면 유휴 컨텍스트를 해제한 뒤 다음 추론 시 다시 만듭니다. 이후에도 Android가 심각한 메모리 부족을 보고하면 `keep_alive`가 무기한인 경우를 제외하고 가중치도 해제할 수 있습니다.
 - **이기종 CPU 인식** — prime/performance/efficiency 클러스터를 감지해 decode·prefill 스레드 예산을 따로 두고 온도 여유에 맞춰 조절합니다.
 - **스트리밍 정확성** — UTF-8 경계 보정, stop 시퀀스 필터, JSON 모드용 GBNF 문법.
 - **16 KB 페이지 크기 대응** — `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES`, Android 15+용 16 KB 정렬 릴리스 ELF.

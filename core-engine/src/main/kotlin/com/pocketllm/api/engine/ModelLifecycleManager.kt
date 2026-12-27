@@ -2,12 +2,14 @@ package com.pocketllm.api.engine
 
 import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +25,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.coroutineContext
 
 /** Canonical id of the always-installed zero-download diagnostic model. */
 const val DIAGNOSTIC_MODEL_ID: String = "pocketllm-diagnostic:latest"
@@ -58,10 +59,8 @@ fun createDiagnosticDescriptor(): ModelDescriptor = ModelDescriptor(
  *  - [loadMutex] serializes every load / unload, including timers and [shutdown].
  *  - [stateLock] only guards short in-memory state mutations and the timer job; it is never held
  *    across a suspension point.
- *  - Generation runs inside [scheduler]'s exclusive slot. [ensureLoaded] itself does **not** take
- *    a scheduler slot because it is called from inside a running generation's slot; callers that
- *    need to switch models while a request may be streaming should serialize through the
- *    scheduler (as [generate] and [unloadCurrent] do).
+ *  - Requests and maintenance acquire the scheduler slot before [loadMutex]. The private
+ *    [ensureLoadedInternal] is called with the slot held, including for explicit preloads.
  *
  * @param llamaBridge JNI bridge used for non-diagnostic models. `null` means only the built-in
  *   diagnostic model can be served.
@@ -80,6 +79,9 @@ class ModelLifecycleManager(
     private val preLoadHook: (suspend (ModelDescriptor) -> Unit)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val diagnosticTokenDelayMs: Long = 10L,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val memoryProvider: (() -> MemoryReading)? = null,
+    private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val loadMutex = Mutex()
 
@@ -117,6 +119,13 @@ class ModelLifecycleManager(
 
     /** Guarded by [stateLock]. */
     private var keepAliveJob: Job? = null
+    private var memoryJob: Job? = null
+    private val memoryWakeup = Channel<Unit>(Channel.CONFLATED)
+    private var memoryPolicy: IdleMemoryPolicy? = null
+
+    /** Native inference state. The diagnostic engine has no llama context. */
+    val inferenceState: InferenceState
+        get() = (activeEngine as? LlamaCppEngine)?.inferenceState ?: InferenceState.UNLOADED
 
     /** Cached engine instances, guarded by [loadMutex]. */
     private var llamaEngine: LlamaCppEngine? = null
@@ -178,29 +187,29 @@ class ModelLifecycleManager(
     /**
      * Ensures [modelId] is loaded and returns the engine plus its current info.
      *
-     * A request for the already-loaded model with a compatible config refreshes the keep-alive
-     * timer and returns immediately (without touching the engine) with [lastLoadDurationNs] = 0.
+     * An explicit preload takes the same slot as inference. Reusing a compatible model
+     * refreshes keep-alive without rebuilding a released context ([lastLoadDurationNs] = 0).
      * Thread- and affinity-only changes are applied live through [InferenceEngine.updateThreads].
      */
     suspend fun ensureLoaded(
         modelId: String,
         configOverride: ModelLoadConfig? = null,
         keepAliveMs: Long = DEFAULT_KEEP_ALIVE_MS,
-    ): Pair<InferenceEngine, LoadedModelInfo> {
+    ): Pair<InferenceEngine, LoadedModelInfo> = scheduler.withInferenceSlot {
         val outcome = ensureLoadedInternal(
             modelId = modelId,
             configOverride = configOverride,
             keepAliveMs = keepAliveMs,
-            allowImmediateUnloadTimer = true,
+            startIdleTimer = true,
         )
-        return outcome.engine to outcome.info
+        outcome.engine to outcome.info
     }
 
     private suspend fun ensureLoadedInternal(
         modelId: String,
         configOverride: ModelLoadConfig?,
         keepAliveMs: Long,
-        allowImmediateUnloadTimer: Boolean,
+        startIdleTimer: Boolean,
     ): LoadOutcome = loadMutex.withLock {
         if (shutDown) {
             throw InferenceBusyException("ModelLifecycleManager has been shut down")
@@ -221,7 +230,7 @@ class ModelLifecycleManager(
                     info = baseInfo,
                     keepAliveMs = normalizedKeepAlive,
                     now = System.currentTimeMillis(),
-                    allowImmediateUnloadTimer = allowImmediateUnloadTimer,
+                    startIdleTimer = startIdleTimer,
                 )
                 activeInfo = updatedInfo
                 _loadedModel.value = updatedInfo
@@ -251,25 +260,7 @@ class ModelLifecycleManager(
         // ---- Full load --------------------------------------------------------------
         _isLoading.value = true
         try {
-            val engineToUnload: InferenceEngine? = synchronized(stateLock) {
-                keepAliveJob?.cancel()
-                keepAliveJob = null
-                val previous = activeEngine
-                activeEngine = null
-                activeInfo = null
-                loadSequence += 1L // invalidate any timer that is already queued
-                _loadedModel.value = null
-                previous
-            }
-            if (engineToUnload != null) {
-                try {
-                    engineToUnload.unloadModel()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // Best effort: the engine is being replaced regardless.
-                }
-            }
+            unloadLocked()
 
             preLoadHook?.let { hook ->
                 try {
@@ -314,12 +305,16 @@ class ModelLifecycleManager(
                     loadSequence += 1L
                     activeEngine = engine
                     activeInfo = finalInfo
+                    if (engine is LlamaCppEngine) {
+                        memoryPolicy = IdleMemoryPolicy(finalInfo, elapsedMs())
+                        if (memoryProvider != null) startMemoryMonitorLocked(loadSequence)
+                    }
                     _loadedModel.value = finalInfo
                     _lastLoadDurationNs.value = loadDurationNs
                     scheduleKeepAliveTimerLocked(
                         sequence = loadSequence,
                         keepAliveMs = normalizedKeepAlive,
-                        allowImmediateUnloadTimer = allowImmediateUnloadTimer,
+                        startIdleTimer = startIdleTimer,
                     )
                     LoadOutcome(engine, finalInfo, loadSequence)
                 }
@@ -366,7 +361,7 @@ class ModelLifecycleManager(
             scheduleKeepAliveTimerLocked(
                 sequence = loadSequence,
                 keepAliveMs = normalized,
-                allowImmediateUnloadTimer = true,
+                startIdleTimer = true,
             )
         }
     }
@@ -396,14 +391,96 @@ class ModelLifecycleManager(
         }
     }
 
-    /** Clears the live KV cache (system-prompt prefix) without unloading the model. */
-    fun clearKvCache() {
-        val engine = synchronized(stateLock) { activeEngine } ?: return
-        try {
-            engine.clearKvCache()
-        } catch (_: Throwable) {
-            // Best effort while the engine may be shutting down.
+    /** Explicit cache invalidation does not recreate a released context. */
+    suspend fun clearKvCache() {
+        scheduler.withInferenceSlot {
+            loadMutex.withLock {
+                activeEngine?.clearKvCache()
+                synchronized(stateLock) { publishEngineStatsLocked() }
+            }
         }
+    }
+
+    /** User-requested RAM reclaim waits for native work and preserves keep_alive. */
+    suspend fun releaseInferenceContext() {
+        val sequence = synchronized(stateLock) { loadSequence }
+        scheduler.withInferenceSlot {
+            loadMutex.withLock {
+                if (synchronized(stateLock) { sequence == loadSequence }) releaseContextLocked()
+            }
+        }
+    }
+
+    /** Called from Android's main thread. No JNI or memory sampling on the callback thread. */
+    fun onMemoryPressure(critical: Boolean) {
+        synchronized(stateLock) {
+            val policy = memoryPolicy ?: return
+            policy.onTrim(elapsedMs(), critical)
+            if (memoryJob == null) startMemoryMonitorLocked(loadSequence)
+            // Coalesce callback bursts. Only the monitor performs sampling and reclamation.
+            if (critical) memoryWakeup.trySend(Unit)
+        }
+    }
+
+    private fun startMemoryMonitorLocked(sequence: Long) {
+        memoryJob = scope.launch {
+            while (isActive) {
+                withTimeoutOrNull(IdleMemoryPolicy.RECHECK_MS) { memoryWakeup.receive() }
+                checkMemory(sequence)
+            }
+        }
+    }
+
+    private suspend fun checkMemory(sequence: Long) {
+        val sampledAt = elapsedMs()
+        val memory = runCatching { memoryProvider?.invoke() }.getOrNull() ?: MemoryReading()
+        scheduler.ifIdle {
+            loadMutex.withLock {
+                val action = synchronized(stateLock) {
+                    if (shutDown || sequence != loadSequence) return@withLock
+                    val policy = memoryPolicy ?: return@withLock
+                    val ready = when (inferenceState) {
+                        InferenceState.MODEL_LOADED_CONTEXT_READY -> true
+                        InferenceState.MODEL_LOADED_CONTEXT_RELEASED -> false
+                        else -> return@withLock
+                    }
+                    policy.decide(
+                        sampledAt, memory,
+                        ready = ready,
+                        pinned = activeInfo?.expiresAtEpochMs == null,
+                    )
+                }
+                when (action) {
+                    MemoryAction.KEEP -> Unit
+                    MemoryAction.RELEASE_CONTEXT -> releaseContextLocked()
+                    MemoryAction.UNLOAD_MODEL -> unloadLocked()
+                }
+            }
+        }
+    }
+
+    private suspend fun releaseContextLocked() {
+        val engine = activeEngine as? LlamaCppEngine ?: return
+        if (engine.inferenceState == InferenceState.MODEL_LOADED_CONTEXT_READY &&
+            engine.releaseInferenceContext()
+        ) {
+            synchronized(stateLock) {
+                memoryPolicy?.onReleased(elapsedMs())
+                publishEngineStatsLocked()
+            }
+        }
+    }
+
+    private fun publishEngineStatsLocked() {
+        val info = activeInfo ?: return
+        val stats = activeEngine?.currentLoadedInfo() ?: return
+        val updated = info.copy(
+            kvCacheTokens = stats.kvCacheTokens,
+            estimatedRamBytes = stats.estimatedRamBytes,
+            nativeMetadata = stats.nativeMetadata,
+        )
+        activeInfo = updated
+        _loadedModel.value = updated
     }
 
     /**
@@ -428,15 +505,14 @@ class ModelLifecycleManager(
                     modelId = request.modelId,
                     configOverride = configOverride,
                     keepAliveMs = normalizedKeepAlive,
-                    allowImmediateUnloadTimer = false,
+                    startIdleTimer = false,
                 )
                 currentInferenceEngine.set(outcome.engine)
                 try {
                     outcome.engine.generate(request).collect { event -> emit(event) }
                 } finally {
                     currentInferenceEngine.compareAndSet(outcome.engine, null)
-                    val cancelled = !coroutineContext.isActive
-                    finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                    finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
                 }
             }
         }
@@ -460,15 +536,14 @@ class ModelLifecycleManager(
                 modelId = modelId,
                 configOverride = null,
                 keepAliveMs = normalizedKeepAlive,
-                allowImmediateUnloadTimer = false,
+                startIdleTimer = false,
             )
             currentInferenceEngine.set(outcome.engine)
             try {
                 outcome.engine.embed(inputs)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
-                val cancelled = !coroutineContext.isActive
-                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
             }
         }
     }
@@ -489,15 +564,14 @@ class ModelLifecycleManager(
                 modelId = request.model,
                 configOverride = null,
                 keepAliveMs = normalizedKeepAlive,
-                allowImmediateUnloadTimer = false,
+                startIdleTimer = false,
             )
             currentInferenceEngine.set(outcome.engine)
             try {
                 outcome.engine.evaluateDecision(request)
             } finally {
                 currentInferenceEngine.compareAndSet(outcome.engine, null)
-                val cancelled = !coroutineContext.isActive
-                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive, cancelled)
+                finishKeepAliveAfterRequest(outcome.sequence, normalizedKeepAlive)
             }
         }
     }
@@ -508,48 +582,23 @@ class ModelLifecycleManager(
      * [InferenceBusyException]; create a new manager to serve again.
      */
     fun shutdown() {
-        if (shutDown) return
-        shutDown = true
-
-        val engineToRelease: InferenceEngine? = synchronized(stateLock) {
-            keepAliveJob?.cancel()
-            keepAliveJob = null
-            val engine = activeEngine
-            activeEngine = null
-            activeInfo = null
-            loadSequence += 1L
-            _loadedModel.value = null
+        val engine = synchronized(stateLock) {
+            if (shutDown) return
+            shutDown = true
             _isLoading.value = false
             currentInferenceEngine.set(null)
-            engine
+            detachLocked()
         }
         scope.cancel()
-
-        val engine = engineToRelease ?: return
-        try {
-            runBlocking {
-                withTimeoutOrNull(SHUTDOWN_UNLOAD_TIMEOUT_MS) {
-                    try {
-                        loadMutex.withLock {
-                            try {
-                                engine.unloadModel()
-                            } catch (_: Throwable) {
-                                // Best effort on the way out.
-                            }
-                        }
-                    } catch (_: Throwable) {
-                        // Best effort on the way out.
-                    }
-                }
-            }
-        } catch (_: Throwable) {
-            // Best effort on the way out.
+        if (engine == null) return
+        engine.cancelCurrent()
+        // Bound the caller's wait, not teardown itself. A slow native call still owns the
+        // operation mutex, and must finish before its handle can be destroyed.
+        val cleanup = CoroutineScope(Dispatchers.IO).launch {
+            loadMutex.withLock { releaseEngineBestEffort(engine) }
         }
-        try {
-            llamaEngine = null
-            diagnosticEngine = null
-        } catch (_: Throwable) {
-            // Best effort on the way out.
+        runBlocking {
+            withTimeoutOrNull(SHUTDOWN_UNLOAD_TIMEOUT_MS) { cleanup.join() }
         }
     }
 
@@ -557,23 +606,18 @@ class ModelLifecycleManager(
     // Scheduling / helpers
     // ---------------------------------------------------------------------------------------------
 
-    private suspend fun finishKeepAliveAfterRequest(
-        sequence: Long,
-        keepAliveMs: Long,
-        cancelled: Boolean,
-    ) {
+    private suspend fun finishKeepAliveAfterRequest(sequence: Long, keepAliveMs: Long) {
+        // Still holding the slot, including on cancellation. A deferred zero-timeout unload
+        // could otherwise run after the next request has refreshed the same load.
         if (keepAliveMs <= 0L) {
-            if (cancelled) {
-                // The caller is cancelled, so do the unload from the manager scope: it waits for
-                // the scheduler slot to be released, then unloads only this load generation.
-                scope.launch { unloadFromKeepAliveTimer(sequence) }
-            } else {
-                withContext(NonCancellable) {
-                    unloadIfSequence(sequence)
-                }
-            }
-        } else {
-            // Idle timeout starts when the request finishes (Ollama keep_alive semantics).
+            withContext(NonCancellable) { unloadIfSequence(sequence) }
+            return
+        }
+        synchronized(stateLock) {
+            if (sequence != loadSequence) return
+            publishEngineStatsLocked()
+            val info = activeInfo ?: return
+            memoryPolicy?.onIdle(elapsedMs(), inferenceState == InferenceState.MODEL_LOADED_CONTEXT_READY, info)
             touchKeepAlive(keepAliveMs)
         }
     }
@@ -595,16 +639,7 @@ class ModelLifecycleManager(
         }
         if (!stillCurrent) return
         try {
-            scheduler.withInferenceSlot {
-                loadMutex.withLock {
-                    val shouldUnload = synchronized(stateLock) {
-                        activeInfo != null && loadSequence == sequence
-                    }
-                    if (shouldUnload) {
-                        unloadLocked()
-                    }
-                }
-            }
+            scheduler.withInferenceSlot { unloadIfSequence(sequence) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: QueueFullException) {
@@ -616,27 +651,26 @@ class ModelLifecycleManager(
         }
     }
 
-    /** Must be called with [loadMutex] held (or from [shutdown], which is terminal). */
+    /** Called under stateLock when replacing, expiring or shutting down the model. */
+    private fun detachLocked(): InferenceEngine? {
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        memoryJob?.cancel()
+        memoryJob = null
+        memoryPolicy = null
+        val previous = activeEngine
+        activeEngine = null
+        activeInfo = null
+        loadSequence++
+        _loadedModel.value = null
+        return previous
+    }
+
+    /** Must be called with [loadMutex] held. */
     private suspend fun unloadLocked() {
-        val engine: InferenceEngine? = synchronized(stateLock) {
-            keepAliveJob?.cancel()
-            keepAliveJob = null
-            val previous = activeEngine
-            activeEngine = null
-            activeInfo = null
-            loadSequence += 1L
-            _loadedModel.value = null
-            previous
-        }
-        if (engine != null) {
-            try {
-                engine.unloadModel()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // State is already cleared; surface nothing from a best-effort unload.
-            }
-        }
+        val engine = synchronized(stateLock) { detachLocked() }
+        // The timer/monitor may have just cancelled its own job. Finish native teardown.
+        if (engine != null) releaseEngineBestEffort(engine)
     }
 
     /**
@@ -647,10 +681,10 @@ class ModelLifecycleManager(
         info: LoadedModelInfo,
         keepAliveMs: Long,
         now: Long,
-        allowImmediateUnloadTimer: Boolean,
+        startIdleTimer: Boolean,
     ): LoadedModelInfo {
         val updated = info.copy(expiresAtEpochMs = computeExpiresAtMs(now, keepAliveMs))
-        scheduleKeepAliveTimerLocked(loadSequence, keepAliveMs, allowImmediateUnloadTimer)
+        scheduleKeepAliveTimerLocked(loadSequence, keepAliveMs, startIdleTimer)
         return updated
     }
 
@@ -658,14 +692,12 @@ class ModelLifecycleManager(
     private fun scheduleKeepAliveTimerLocked(
         sequence: Long,
         keepAliveMs: Long,
-        allowImmediateUnloadTimer: Boolean,
+        startIdleTimer: Boolean,
     ) {
         keepAliveJob?.cancel()
         keepAliveJob = null
-        if (keepAliveMs == Long.MAX_VALUE) return
-        // A request path with keep_alive=0 unloads explicitly after the request; scheduling an
-        // additional zero-delay timer there would only add noise to the scheduler counters.
-        if (keepAliveMs <= 0L && !allowImmediateUnloadTimer) return
+        // Inference owns the slot. Its finally block starts the idle timer or unloads directly.
+        if (keepAliveMs == Long.MAX_VALUE || !startIdleTimer) return
         val delayMs = keepAliveMs.coerceAtLeast(0L)
         keepAliveJob = scope.launch {
             delay(delayMs)
@@ -702,7 +734,7 @@ class ModelLifecycleManager(
                 "llama.cpp bridge unavailable; cannot load model '${descriptor.id}'",
             )
         return llamaEngine ?: try {
-            LlamaCppEngine(bridge).also { llamaEngine = it }
+            LlamaCppEngine(bridge, ioDispatcher).also { llamaEngine = it }
         } catch (error: LinkageError) {
             throw NativeEngineUnavailableException(
                 "native llama.cpp library unavailable: ${error.message ?: error::class.java.simpleName}",

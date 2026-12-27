@@ -169,6 +169,16 @@ class InferenceScheduler(
         }
     }
 
+    /** Background maintenance never queues ahead of requests or changes request counters. */
+    internal suspend fun ifIdle(block: suspend () -> Unit) {
+        if (!slotMutex.tryLock()) return
+        try {
+            if (waitingCounter.get() == 0) block()
+        } finally {
+            slotMutex.unlock()
+        }
+    }
+
     private fun refreshCounts() {
         _snapshot.update { current ->
             current.copy(

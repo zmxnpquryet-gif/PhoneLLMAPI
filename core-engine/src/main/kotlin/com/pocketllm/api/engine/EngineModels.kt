@@ -167,6 +167,11 @@ data class NativeModelMetadata(
     val decisionMaskToken: String? = null,
     /** Actual number of layers offloaded to the GPU; `-1` when the backend did not report it. */
     val gpuLayers: Int = -1,
+    /** First-layer attention geometry and the context settings that survived native fallback. */
+    val attentionHeads: Int = 0,
+    val kvHeads: Int = 0,
+    val effectiveContextLength: Int = 0,
+    val effectiveKvCacheType: KvCacheType? = null,
 )
 
 /** State of the model currently held by an [InferenceEngine]. */

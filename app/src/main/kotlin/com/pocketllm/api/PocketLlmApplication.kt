@@ -1,12 +1,12 @@
 package com.pocketllm.api
 
 import android.app.Application
-import android.util.Log
+import android.content.ComponentCallbacks2
 
 /**
  * Application entry point. Builds the single [AppContainer] on the main thread in [onCreate],
  * runs its light one-time [AppContainer.initialize] pass, and forwards system memory-trim
- * notifications to the model lifecycle so the KV cache can be released under critical pressure.
+ * notifications to the model lifecycle for idle context reclamation.
  *
  * The foreground server service accesses the container through
  * `(application as PocketLlmApplication).container`. Nothing here starts the server: the service
@@ -24,24 +24,23 @@ class PocketLlmApplication : Application() {
         container.initialize()
     }
 
-    /**
-     * On a critical memory trim (the process is still running but the system is under heavy
-     * pressure), drop the llama.cpp KV cache so the next request rebuilds it instead of the
-     * process being killed. Guarded because the system can deliver trim callbacks in unusual
-     * lifecycle states; a failure here must never crash a backgrounded app.
-     */
+    // UI_HIDDEN and BACKGROUND describe process visibility, not necessarily low RAM.
+    // Newer Android versions mostly deliver these levels, so we also sample MemoryInfo.
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL && ::container.isInitialized) {
-            try {
-                container.lifecycle.clearKvCache()
-            } catch (t: Throwable) {
-                Log.w(TAG, "Failed to clear KV cache on trim memory level=$level", t)
-            }
+        if (!::container.isInitialized) return
+        when (level) {
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+            ComponentCallbacks2.TRIM_MEMORY_MODERATE -> container.lifecycle.onMemoryPressure(critical = false)
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> container.lifecycle.onMemoryPressure(critical = true)
         }
     }
 
-    companion object {
-        private const val TAG = "PocketLlmApplication"
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::container.isInitialized) container.lifecycle.onMemoryPressure(critical = true)
     }
 }

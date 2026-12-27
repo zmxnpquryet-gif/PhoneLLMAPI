@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import com.pocketllm.api.R
+import com.pocketllm.api.engine.MemoryReading
 import com.pocketllm.api.server.DeviceGuardDecision
 import com.pocketllm.api.server.DeviceGuardProvider
 import com.pocketllm.api.system.AppLocaleManager
@@ -166,7 +167,7 @@ class DeviceHealthMonitor(
             thermalHeadroom = headroom,
             totalRamBytes = memory.totalBytes,
             availableRamBytes = memory.availableBytes,
-            lowMemory = memory.lowMemory,
+            lowMemory = memory.lowMemory || memory.availableBytes in 1 until LOW_MEMORY_ABSOLUTE_BYTES,
             recommendedDecodeThreads = decodeThreads,
             recommendedPrefillThreads = prefillThreads,
             guardAllowed = true,
@@ -350,15 +351,14 @@ class DeviceHealthMonitor(
         )
     }
 
-    private fun readMemory(): MemoryReading {
+    fun readMemory(): MemoryReading {
         val manager = activityManager ?: return MemoryReading(0L, 0L, false)
         return try {
             val info = ActivityManager.MemoryInfo()
             manager.getMemoryInfo(info)
             val total = info.totalMem.coerceAtLeast(0L)
             val available = info.availMem.coerceAtLeast(0L)
-            val low = info.lowMemory || available < LOW_MEMORY_ABSOLUTE_BYTES
-            MemoryReading(total, available, low)
+            MemoryReading(total, available, info.lowMemory, info.threshold.coerceAtLeast(0L))
         } catch (t: Throwable) {
             Log.w(TAG, "Reading memory info failed", t)
             MemoryReading(0L, 0L, false)
@@ -369,12 +369,6 @@ class DeviceHealthMonitor(
         val percent: Int,
         val charging: Boolean,
         val temperatureC: Float,
-    )
-
-    private data class MemoryReading(
-        val totalBytes: Long,
-        val availableBytes: Long,
-        val lowMemory: Boolean,
     )
 
     private companion object {
