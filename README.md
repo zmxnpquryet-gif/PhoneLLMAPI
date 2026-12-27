@@ -41,6 +41,7 @@ No cloud. No GPU server. No PC required — just a phone in your pocket.
 
 | Version | Highlights |
 |---|---|
+| **v2.6.1** | Release idle inference contexts under memory pressure and rebuild them on demand · keep prompt reuse when memory allows · smoother server transitions in Material and Miuix |
 | **v2.5.1** | Choose Material (default) or Miuix in **Settings → Theme** · set a separate style for Settings · keep theme choices across launches |
 | **v1.2.5** | Redesigned all five tabs with Material 3 Expressive and Miuix · navigation rail on wide screens · preserved drafts and scroll positions · fewer UI updates during chat and model downloads |
 | **v1.2.4** | HTTP **port watchdog** (5 s state monitor, 15 s TCP port probe, 15 s cooldown, in-place rebind without dropping the loaded model) · strict model-ID resolution (no more silent prefix/family fallback; 404 instead) · progressive Vulkan offload 64 → 32 → 16 → 8 → CPU with `GPU ALL` / `GPU 32L` / `CPU` reporting · Ktor idle timeout raised to 3,600 s |
@@ -567,7 +568,7 @@ Release builds are signed with your keystore when these environment variables (o
 | Native core | `ggml-org/llama.cpp` master submodule (llama.cpp 1.2.0-dev / ggml 1.3.0), JNI + CMake 3.22.1, NDK 27.2.12479018, Vulkan-Headers 1.3.275 |
 | Build | Gradle 9.3.1, Android Gradle Plugin 9.1.1 |
 | Android SDK | `minSdk 26` · `targetSdk 36` · `compileSdk 37` |
-| App version | `2.5.1` (versionCode 12) |
+| App version | `2.6.1` (versionCode 15) |
 
 ---
 

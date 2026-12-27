@@ -13,8 +13,8 @@ android {
         applicationId = "com.pocketllm.api"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.5.1"
+        versionCode = 15
+        versionName = "2.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
