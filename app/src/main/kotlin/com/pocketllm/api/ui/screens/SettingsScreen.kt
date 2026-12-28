@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
@@ -98,7 +97,6 @@ import com.pocketllm.api.engine.KvCacheType
 import com.pocketllm.api.engine.OptimizationProfile
 import com.pocketllm.api.shizuku.ShizukuAvailability
 import com.pocketllm.api.system.AppLocaleManager
-import com.pocketllm.api.system.NetworkAddressKind
 import com.pocketllm.api.ui.SettingsUiState
 import com.pocketllm.api.ui.components.AmKillAllConfirmDialog
 import com.pocketllm.api.ui.components.AmKillAllWarningBanner
@@ -124,14 +122,12 @@ fun SettingsScreen(
     onRequestShizukuPerm: () -> Unit,
     onToggleShizukuBoost: (Boolean) -> Unit,
     onReclaimRam: () -> Unit,
-    onCopyText: (String) -> Unit,
 ) {
     val s = state.settings
     val cpu = state.cpuTopology
     val backend = state.nativeBackendInfo
     val batteryExempt = state.wakeLockStatus.batteryOptimizationIgnored
     val shizuku = state.shizukuState
-    val network = state.networkInfo
     var showReclaimConfirm by remember { mutableStateOf(false) }
 
     if (showReclaimConfirm) {
@@ -563,52 +559,6 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_network_title),
                 subtitle = stringResource(R.string.settings_network_subtitle),
             ) {
-                ChoiceRow(
-                    title = stringResource(R.string.settings_bind_host),
-                    options = listOf(
-                        "0.0.0.0" to stringResource(R.string.settings_host_lan),
-                        "127.0.0.1" to stringResource(R.string.settings_host_local),
-                    ),
-                    selected = s.host,
-                    onSelect = { h -> onUpdateSettings { it.copy(host = h) } },
-                )
-
-                if (network.primaryLanIp != null || network.privateOverlayIps.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            network.primaryLanIp?.let { lanIp ->
-                                Text(
-                                    text = "${stringResource(R.string.dashboard_endpoint_lan)}: http://$lanIp:${s.port}",
-                                    style = PocketMonoStyle,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            network.privateOverlayIps.forEach { entry ->
-                                val label = when (entry.kind) {
-                                    NetworkAddressKind.TAILSCALE -> stringResource(R.string.dashboard_endpoint_tailscale)
-                                    NetworkAddressKind.VPN_PRIVATE -> stringResource(
-                                        R.string.dashboard_endpoint_vpn,
-                                        entry.interfaceName,
-                                    )
-                                    NetworkAddressKind.LAN -> stringResource(R.string.dashboard_endpoint_lan)
-                                }
-                                Text(
-                                    text = "$label: http://${entry.ip}:${s.port}",
-                                    style = PocketMonoStyle,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-
                 NumberEditor(
                     label = stringResource(R.string.settings_port_label),
                     value = s.port,
@@ -633,19 +583,7 @@ fun SettingsScreen(
                     checked = s.allowCorsAll,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(allowCorsAll = v) } },
                 )
-                ToggleRow(
-                    title = stringResource(R.string.settings_mdns_title),
-                    subtitle = stringResource(R.string.settings_mdns_subtitle),
-                    checked = s.enableMdns,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableMdns = v) } },
-                )
-                ToggleRow(
-                    title = stringResource(R.string.settings_auth_title),
-                    subtitle = stringResource(R.string.settings_auth_subtitle),
-                    checked = s.requireAuth,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(requireAuth = v) } },
-                )
-                ApiKeyRow(s.apiKey, onCopyText, onRegenerateKey)
+                ApiKeyRow(s.apiKey, onRegenerateKey)
             }
         }
 
@@ -1094,7 +1032,7 @@ private fun NumberEditor(
 }
 
 @Composable
-private fun ApiKeyRow(apiKey: String, onCopyText: (String) -> Unit, onRegenerateKey: () -> Unit) {
+private fun ApiKeyRow(apiKey: String, onRegenerateKey: () -> Unit) {
     var visible by remember(apiKey) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1125,9 +1063,6 @@ private fun ApiKeyRow(apiKey: String, onCopyText: (String) -> Unit, onRegenerate
                         if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         stringResource(R.string.cd_toggle_key_visibility),
                     )
-                }
-                IconButton(onClick = { onCopyText(apiKey) }) {
-                    Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy_key))
                 }
                 IconButton(onClick = onRegenerateKey) {
                     Icon(Icons.Rounded.Refresh, stringResource(R.string.cd_regenerate_key))

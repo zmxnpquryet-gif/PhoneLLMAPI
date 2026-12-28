@@ -77,7 +77,7 @@ class NetworkAddressResolver(context: Context? = null) {
      * before falling back to `127.0.0.1`. A concrete host is preserved as-is.
      */
     fun resolveBaseUrl(
-        host: String = "0.0.0.0",
+        host: String = "127.0.0.1",
         port: Int,
         info: NetworkEndpointInfo,
     ): String = buildBaseUrl(host, port, info)
@@ -112,7 +112,7 @@ class NetworkAddressResolver(context: Context? = null) {
 
         /** Builds `http://<ip>:<port>` for clients. See [NetworkAddressResolver.resolveBaseUrl]. */
         fun resolveBaseUrl(
-            host: String = "0.0.0.0",
+            host: String = "127.0.0.1",
             port: Int,
             info: NetworkEndpointInfo,
         ): String = buildBaseUrl(host, port, info)

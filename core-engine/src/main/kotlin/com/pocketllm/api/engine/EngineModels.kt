@@ -129,6 +129,9 @@ sealed interface GenerationEvent {
     ) : GenerationEvent
 }
 
+/** At most ~1.25 MiB of JSON float data (20 bytes per value including delimiters). */
+internal const val MAX_EMBEDDING_VALUES = 65_536
+
 /** Result of embedding one or more inputs. */
 data class EmbeddingOutput(
     val embeddings: List<List<Float>>,

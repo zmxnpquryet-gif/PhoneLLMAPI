@@ -69,7 +69,7 @@
 
     <!-- Dashboard Screen -->
     <string name="dashboard_qr_title">局域网快速连接二维码</string>
-    <string name="dashboard_qr_desc">同一 Wi-Fi 下的电脑或客户端，可使用此 Ollama 主机地址或 OpenAI Base URL（%1$s/v1）连接。</string>
+    <string name="dashboard_qr_desc">仅限本地访问。远程连接 %1$s/v1 时，请使用经过身份验证的加密隧道。</string>
     <string name="dashboard_copy_url">复制 URL</string>
     <string name="dashboard_badge_live">运行中 · :%1$d</string>
     <string name="dashboard_badge_starting">正在启动</string>
@@ -110,7 +110,7 @@
     <string name="dashboard_shizuku_reclaim_desc">加载大型 GGUF 模型前清理后台应用缓存（am kill-all）</string>
     <string name="dashboard_btn_reclaim_ram">释放内存</string>
     <string name="dashboard_snippets_title">快捷客户端代码片段</string>
-    <string name="dashboard_snippets_subtitle">在电脑、笔记本或 Agent 上通过 Ollama / OpenAI API 直接调用这台手机</string>
+    <string name="dashboard_snippets_subtitle">请将设置中显示的密钥设为客户端环境变量 PHONE_LLM_API_KEY。</string>
 
     <!-- Models Screen -->
     <string name="models_hub_title">GGUF 模型中心</string>
@@ -268,7 +268,7 @@
     <string name="settings_shizuku_btn_reclaim">立即释放后台内存（am kill-all）</string>
 
     <string name="settings_network_title">网络 · API · 安全</string>
-    <string name="settings_network_subtitle">默认端口 11434（Ollama 标准）· 局域网/本地绑定与 API 密钥认证</string>
+    <string name="settings_network_subtitle">HTTP 仅监听 127.0.0.1，需使用 API 密钥。远程访问请使用经过身份验证的加密隧道。</string>
     <string name="settings_bind_host">绑定主机</string>
     <string name="settings_host_lan">0.0.0.0（局域网 + Tailscale / VPN）</string>
     <string name="settings_host_local">127.0.0.1（仅本地）</string>

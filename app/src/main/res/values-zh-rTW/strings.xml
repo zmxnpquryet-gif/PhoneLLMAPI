@@ -69,7 +69,7 @@
 
     <!-- Dashboard Screen -->
     <string name="dashboard_qr_title">區域網路快速連線 QR Code</string>
-    <string name="dashboard_qr_desc">從同一 Wi-Fi 的電腦或用戶端，使用此 Ollama 主機或 OpenAI Base URL（%1$s/v1）連線。</string>
+    <string name="dashboard_qr_desc">僅限本機存取。遠端連線至 %1$s/v1 時請使用經過驗證的加密通道。</string>
     <string name="dashboard_copy_url">複製 URL</string>
     <string name="dashboard_badge_live">執行中 · :%1$d</string>
     <string name="dashboard_badge_starting">啟動中</string>
@@ -110,7 +110,7 @@
     <string name="dashboard_shizuku_reclaim_desc">在載入大型 GGUF 模型前，清除背景應用程式的快取（am kill-all）</string>
     <string name="dashboard_btn_reclaim_ram">釋放記憶體</string>
     <string name="dashboard_snippets_title">快速用戶端範例</string>
-    <string name="dashboard_snippets_subtitle">透過 Ollama / OpenAI API，直接從電腦、筆記型電腦或代理程式呼叫這支手機</string>
+    <string name="dashboard_snippets_subtitle">請將設定中顯示的金鑰設為用戶端環境變數 PHONE_LLM_API_KEY。</string>
 
     <!-- Models Screen -->
     <string name="models_hub_title">GGUF 模型庫</string>
@@ -268,7 +268,7 @@
     <string name="settings_shizuku_btn_reclaim">立即釋放背景記憶體（am kill-all）</string>
 
     <string name="settings_network_title">網路 · API · 安全性</string>
-    <string name="settings_network_subtitle">預設連接埠 11434（Ollama 標準）· 區域網路/本機繫結與 API 金鑰驗證</string>
+    <string name="settings_network_subtitle">HTTP 僅監聽 127.0.0.1，須使用 API 金鑰。遠端存取請使用經過驗證的加密通道。</string>
     <string name="settings_bind_host">繫結主機</string>
     <string name="settings_host_lan">0.0.0.0（區域網路 + Tailscale / VPN）</string>
     <string name="settings_host_local">127.0.0.1（僅本機）</string>

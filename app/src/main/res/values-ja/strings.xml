@@ -69,7 +69,7 @@
 
     <!-- Dashboard Screen -->
     <string name="dashboard_qr_title">LAN クイック接続 QR</string>
-    <string name="dashboard_qr_desc">同じ Wi-Fi 上の PC やクライアントから、この Ollama ホストまたは OpenAI ベース URL (%1$s/v1) で接続できます。</string>
+    <string name="dashboard_qr_desc">ローカル接続専用です。別の端末から %1$s/v1 に接続するには認証付きの暗号化トンネルを使用してください。</string>
     <string name="dashboard_copy_url">URL をコピー</string>
     <string name="dashboard_badge_live">LIVE · :%1$d</string>
     <string name="dashboard_badge_starting">起動中</string>
@@ -110,7 +110,7 @@
     <string name="dashboard_shizuku_reclaim_desc">大きな GGUF モデルを読み込む前に、バックグラウンドアプリのキャッシュを削減 (am kill-all)</string>
     <string name="dashboard_btn_reclaim_ram">RAM を解放</string>
     <string name="dashboard_snippets_title">クイッククライアントスニペット</string>
-    <string name="dashboard_snippets_subtitle">PC、ノート PC、エージェントから Ollama / OpenAI API 経由でこの端末を直接呼び出せます</string>
+    <string name="dashboard_snippets_subtitle">設定に表示されるキーをクライアントの環境変数 PHONE_LLM_API_KEY に設定してください。</string>
 
     <!-- Models Screen -->
     <string name="models_hub_title">GGUF モデルハブ</string>
@@ -268,7 +268,7 @@
     <string name="settings_shizuku_btn_reclaim">バックグラウンド RAM を今すぐ解放 (am kill-all)</string>
 
     <string name="settings_network_title">ネットワーク · API · セキュリティ</string>
-    <string name="settings_network_subtitle">既定ポート 11434 (Ollama 標準) · LAN / ローカルへのバインドと API キー認証</string>
+    <string name="settings_network_subtitle">HTTP は 127.0.0.1 専用で、API キーが必要です。リモート接続には認証付きの暗号化トンネルを使用してください。</string>
     <string name="settings_bind_host">バインドホスト</string>
     <string name="settings_host_lan">0.0.0.0 (LAN + Tailscale / VPN)</string>
     <string name="settings_host_local">127.0.0.1 (ローカルのみ)</string>

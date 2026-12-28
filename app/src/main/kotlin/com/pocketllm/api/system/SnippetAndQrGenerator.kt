@@ -103,71 +103,49 @@ object QrCodeGenerator {
     fun encode(content: String): QrMatrix = QrGenerator.generate(content)
 }
 
-/**
- * Copy-ready client snippets for talking to the embedded server from a laptop or
- * desktop on the same LAN. Every function returns plain text suitable for a
- * clipboard "Copy" action; optional API keys are omitted when null or blank.
- */
+/** Clipboard-safe examples. The client supplies its key at runtime. */
 object ClientSnippetGenerator {
-
-    /**
-     * Ollama CLI one-liner. Sets `OLLAMA_HOST` for the invocation so no global
-     * configuration is changed.
-     */
-    fun ollamaCli(baseUrl: String, modelId: String): String {
-        val base = normalizeBaseUrl(baseUrl)
-        val model = modelId.trim()
-        return "OLLAMA_HOST=${shellQuote(base)} ollama run ${shellQuote(model)}"
-    }
-
     /** `curl` request against the Ollama-compatible `POST /api/chat` endpoint. */
-    fun curlOllamaChat(baseUrl: String, modelId: String, apiKey: String? = null): String =
+    fun curlOllamaChat(baseUrl: String, modelId: String): String =
         curlChat(
             base = normalizeBaseUrl(baseUrl),
             endpointPath = "/api/chat",
             modelId = modelId,
-            apiKey = apiKey,
         )
 
     /** `curl` request against the OpenAI-compatible `POST /v1/chat/completions` endpoint. */
-    fun curlOpenAiChat(baseUrl: String, modelId: String, apiKey: String? = null): String =
+    fun curlOpenAiChat(baseUrl: String, modelId: String): String =
         curlChat(
             base = normalizeBaseUrl(baseUrl),
             endpointPath = "/v1/chat/completions",
             modelId = modelId,
-            apiKey = apiKey,
         )
 
     /** Python 3 stdlib (`urllib`) client for the Ollama-compatible chat endpoint. */
-    fun pythonOllama(baseUrl: String, modelId: String, apiKey: String? = null): String =
+    fun pythonOllama(baseUrl: String, modelId: String): String =
         pythonChat(
             base = normalizeBaseUrl(baseUrl),
             endpointPath = "/api/chat",
             modelId = modelId,
-            apiKey = apiKey,
             printExpression = "result[\"message\"][\"content\"]",
         )
 
     /** Python 3 stdlib (`urllib`) client for the OpenAI-compatible chat endpoint. */
-    fun pythonOpenAi(baseUrl: String, modelId: String, apiKey: String? = null): String =
+    fun pythonOpenAi(baseUrl: String, modelId: String): String =
         pythonChat(
             base = normalizeBaseUrl(baseUrl),
             endpointPath = "/v1/chat/completions",
             modelId = modelId,
-            apiKey = apiKey,
             printExpression = "result[\"choices\"][0][\"message\"][\"content\"]",
         )
 
     /** Copy-ready `curl` snippet calling `POST /v1/systemone` for System One decision models. */
-    fun curlSystemOne(baseUrl: String, modelId: String, apiKey: String? = null): String {
+    fun curlSystemOne(baseUrl: String, modelId: String): String {
         val base = normalizeBaseUrl(baseUrl)
         val payload = """{"model":${jsonString(modelId.trim())},"state":"Checkout returned HTTP 500 since 9am.","questions":{"label":{"type":"choice","instructions":"Which team owns this ticket?","criteria":{"billing":"Payments & refunds","bug":"Software errors","account":"Login & access"}}}}"""
-        val headers = headerLines(apiKey)
         return buildString {
             append("curl -sS -X POST ").append(shellQuote("$base/v1/systemone")).append(" \\\n")
-            for (header in headers) {
-                append("  -H ").append(shellQuote(header)).append(" \\\n")
-            }
+            appendHeaders()
             append("  -d ").append(shellQuote(payload))
         }
     }
@@ -176,15 +154,11 @@ object ClientSnippetGenerator {
         base: String,
         endpointPath: String,
         modelId: String,
-        apiKey: String?,
     ): String {
         val payload = chatPayload(modelId)
-        val headers = headerLines(apiKey)
         return buildString {
             append("curl -sS -X POST ").append(shellQuote(base + endpointPath)).append(" \\\n")
-            for (header in headers) {
-                append("  -H ").append(shellQuote(header)).append(" \\\n")
-            }
+            appendHeaders()
             append("  -d ").append(shellQuote(payload))
         }
     }
@@ -193,23 +167,17 @@ object ClientSnippetGenerator {
         base: String,
         endpointPath: String,
         modelId: String,
-        apiKey: String?,
         printExpression: String,
     ): String {
-        val key = normalizeApiKey(apiKey)
-        val headers = if (key == null) {
-            """{"Content-Type": "application/json"}"""
-        } else {
-            """{"Content-Type": "application/json", "Authorization": ${jsonString("Bearer $key")}}"""
-        }
         val path = endpointPath
         return """
             import json
+            import os
             import urllib.request
 
             BASE_URL = ${jsonString(base)}
             MODEL = ${jsonString(modelId.trim())}
-            HEADERS = $headers
+            HEADERS = {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["PHONE_LLM_API_KEY"]}
 
             payload = {
                 "model": MODEL,
@@ -231,19 +199,19 @@ object ClientSnippetGenerator {
     private fun chatPayload(modelId: String): String =
         """{"model":${jsonString(modelId.trim())},"messages":[{"role":"user","content":"Hello from PhoneLLMAPI!"}],"stream":false}"""
 
-    private fun headerLines(apiKey: String?): List<String> = buildList {
-        add("Content-Type: application/json")
-        val key = normalizeApiKey(apiKey)
-        if (key != null) add("Authorization: Bearer $key")
+    private fun StringBuilder.appendHeaders() {
+        append("  -H 'Content-Type: application/json' \\\n")
+        append("  -H \"Authorization: Bearer \$PHONE_LLM_API_KEY\" \\\n")
     }
 
     private fun normalizeBaseUrl(baseUrl: String): String {
-        val trimmed = baseUrl.trim().trimEnd('/')
-        return trimmed.ifEmpty { "http://127.0.0.1:11434" }
+        val base = baseUrl.trim().trimEnd('/').ifEmpty { "http://127.0.0.1:11434" }
+        val uri = java.net.URI(base)
+        require(uri.userInfo == null && (uri.scheme == "https" ||
+            (uri.scheme == "http" && uri.host == "127.0.0.1"))
+        ) { "Use the local API or an HTTPS tunnel" }
+        return base
     }
-
-    private fun normalizeApiKey(apiKey: String?): String? =
-        apiKey?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * Quotes [value] for POSIX shells. Safe characters stay bare; anything else
@@ -292,21 +260,18 @@ object SnippetAndQrGenerator {
 
     fun generateQrMatrix(content: String): QrMatrix = QrGenerator.generate(content)
 
-    fun ollamaCli(baseUrl: String, modelId: String): String =
-        ClientSnippetGenerator.ollamaCli(baseUrl, modelId)
+    fun curlOllamaChat(baseUrl: String, modelId: String): String =
+        ClientSnippetGenerator.curlOllamaChat(baseUrl, modelId)
 
-    fun curlOllamaChat(baseUrl: String, modelId: String, apiKey: String? = null): String =
-        ClientSnippetGenerator.curlOllamaChat(baseUrl, modelId, apiKey)
+    fun curlOpenAiChat(baseUrl: String, modelId: String): String =
+        ClientSnippetGenerator.curlOpenAiChat(baseUrl, modelId)
 
-    fun curlOpenAiChat(baseUrl: String, modelId: String, apiKey: String? = null): String =
-        ClientSnippetGenerator.curlOpenAiChat(baseUrl, modelId, apiKey)
+    fun pythonOllama(baseUrl: String, modelId: String): String =
+        ClientSnippetGenerator.pythonOllama(baseUrl, modelId)
 
-    fun pythonOllama(baseUrl: String, modelId: String, apiKey: String? = null): String =
-        ClientSnippetGenerator.pythonOllama(baseUrl, modelId, apiKey)
+    fun pythonOpenAi(baseUrl: String, modelId: String): String =
+        ClientSnippetGenerator.pythonOpenAi(baseUrl, modelId)
 
-    fun pythonOpenAi(baseUrl: String, modelId: String, apiKey: String? = null): String =
-        ClientSnippetGenerator.pythonOpenAi(baseUrl, modelId, apiKey)
-
-    fun curlSystemOne(baseUrl: String, modelId: String, apiKey: String? = null): String =
-        ClientSnippetGenerator.curlSystemOne(baseUrl, modelId, apiKey)
+    fun curlSystemOne(baseUrl: String, modelId: String): String =
+        ClientSnippetGenerator.curlSystemOne(baseUrl, modelId)
 }

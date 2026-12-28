@@ -12,6 +12,9 @@ import com.pocketllm.api.protocol.token.TokenEstimator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -88,74 +91,66 @@ class LlamaCppEngine(
 
         val loadedAt = clock()
         val loadStartNs = System.nanoTime()
-        val (handle, metadata, actualConfig) = withContext(ioDispatcher) {
-            // Try the requested GPU offload first. If the device rejects it (driver issue, or
-            // the model does not fit in GPU memory), degrade to partial offload before falling
-            // back to the CPU. This keeps GPU acceleration usable for larger GGUFs.
-            val attempts = if (config.gpuLayers != 0) {
-                listOf(config.gpuLayers, 64, 32, 16, 8, 0).distinct()
-            } else {
-                listOf(0)
-            }
-            var newHandle = INVALID_HANDLE
-            var usedConfig = config
-            for (layers in attempts) {
-                val candidate = config.copy(gpuLayers = layers)
-                newHandle = bridge.loadModel(path, candidate)
-                if (newHandle != INVALID_HANDLE) {
-                    usedConfig = candidate
-                    break
+        // Cancellation may discard the result on the dispatch back from native IO.
+        // Own the handle here until it has been handed over to the engine.
+        var pendingHandle = INVALID_HANDLE
+        try {
+            val (handle, metadata, actualConfig) = withContext(ioDispatcher) {
+                // Try the requested GPU offload first. If the device rejects it (driver issue, or
+                // the model does not fit in GPU memory), degrade to partial offload before falling
+                // back to the CPU. This keeps GPU acceleration usable for larger GGUFs.
+                val attempts = listOf(config.gpuLayers) + listOf(64, 32, 16, 8, 0).filter {
+                    config.gpuLayers < 0 || it < config.gpuLayers
                 }
+                var newHandle = INVALID_HANDLE
+                var usedConfig = config
+                for (layers in attempts) {
+                    val candidate = config.copy(gpuLayers = layers)
+                    currentCoroutineContext().ensureActive()
+                    newHandle = bridge.loadModel(path, candidate)
+                    pendingHandle = newHandle
+                    if (newHandle != INVALID_HANDLE) {
+                        usedConfig = candidate
+                        break
+                    }
+                }
+                if (newHandle == INVALID_HANDLE) {
+                    throw IllegalStateException("Native llama.cpp loader returned an invalid handle for '${descriptor.id}'")
+                }
+                val nativeMetadata = try {
+                    bridge.getModelMetadata(newHandle)
+                } catch (_: Exception) {
+                    null
+                }
+                val effectiveLayers = nativeMetadata?.gpuLayers?.takeIf { it >= 0 } ?: usedConfig.gpuLayers
+                Triple(newHandle, nativeMetadata, usedConfig.copy(gpuLayers = effectiveLayers))
             }
-            if (newHandle == INVALID_HANDLE) {
-                throw IllegalStateException("Native llama.cpp loader returned an invalid handle for '${descriptor.id}'")
-            }
-            val nativeMetadata = try {
-                bridge.getModelMetadata(newHandle)
-            } catch (_: Exception) {
-                null
-            }
-            val effectiveLayers = nativeMetadata?.gpuLayers?.takeIf { it >= 0 } ?: usedConfig.gpuLayers
-            Triple(newHandle, nativeMetadata, usedConfig.copy(gpuLayers = effectiveLayers))
-        }
-        val loadDurationNs = (System.nanoTime() - loadStartNs).coerceAtLeast(0L)
+            currentCoroutineContext().ensureActive()
+            val loadDurationNs = (System.nanoTime() - loadStartNs).coerceAtLeast(0L)
 
-        val info = LoadedModelInfo(
-            descriptor = descriptor,
-            config = actualConfig,
-            loadedAtEpochMs = loadedAt,
-            expiresAtEpochMs = null,
-            estimatedRamBytes = estimateRamBytes(descriptor, actualConfig, metadata),
-            kvCacheTokens = 0,
-            nativeMetadata = metadata,
-        )
-        synchronized(stateLock) {
-            activeHandle = handle
-            loadedInfo = info
-            lastLoadDurationNs = loadDurationNs
+            val info = LoadedModelInfo(
+                descriptor = descriptor,
+                config = actualConfig,
+                loadedAtEpochMs = loadedAt,
+                expiresAtEpochMs = null,
+                estimatedRamBytes = estimateRamBytes(descriptor, actualConfig, metadata),
+                kvCacheTokens = 0,
+                nativeMetadata = metadata,
+            )
+            synchronized(stateLock) {
+                activeHandle = handle
+                loadedInfo = info
+                lastLoadDurationNs = loadDurationNs
+            }
+            pendingHandle = INVALID_HANDLE
+            info
+        } finally {
+            if (pendingHandle != INVALID_HANDLE) releaseHandle(pendingHandle)
         }
-        info
     }
 
     override suspend fun unloadModel() {
-        operationMutex.withLock {
-            val handle = activeHandle
-            synchronized(stateLock) {
-                activeHandle = INVALID_HANDLE
-                loadedInfo = null
-                lastLoadDurationNs = 0L
-            }
-            if (handle != INVALID_HANDLE) {
-                withContext(ioDispatcher) {
-                    try {
-                        bridge.cancel(handle)
-                    } catch (_: Exception) {
-                        // Best-effort; unloading below still releases the context.
-                    }
-                    bridge.unloadModel(handle)
-                }
-            }
-        }
+        operationMutex.withLock { releaseCurrentLocked() }
     }
 
     override fun updateThreads(decodeThreads: Int, prefillThreads: Int, bigCoreMask: Long) {
@@ -347,8 +342,12 @@ class LlamaCppEngine(
 
         val startNs = System.nanoTime()
         val embeddings = withContext(ioDispatcher) {
+            var remaining = MAX_EMBEDDING_VALUES
             inputs.map { text ->
-                bridge.embed(handle, text.toByteArray(StandardCharsets.UTF_8)).toList()
+                val vector = bridge.embed(handle, text.toByteArray(StandardCharsets.UTF_8))
+                require(vector.size <= remaining) { "Embedding result exceeds output budget" }
+                remaining -= vector.size
+                vector.toList()
             }
         }
         val durationNs = (System.nanoTime() - startNs).coerceAtLeast(0L)
@@ -510,21 +509,18 @@ class LlamaCppEngine(
     // ---------------------------------------------------------------------------------------------
 
     private suspend fun releaseCurrentLocked() {
-        val handle = activeHandle
-        if (handle == INVALID_HANDLE) {
-            synchronized(stateLock) {
-                activeHandle = INVALID_HANDLE
-                loadedInfo = null
-                lastLoadDurationNs = 0L
-            }
-            return
-        }
-        synchronized(stateLock) {
+        val handle = synchronized(stateLock) {
+            val previous = activeHandle
             activeHandle = INVALID_HANDLE
             loadedInfo = null
             lastLoadDurationNs = 0L
+            previous
         }
-        withContext(ioDispatcher) {
+        if (handle != INVALID_HANDLE) releaseHandle(handle)
+    }
+
+    private suspend fun releaseHandle(handle: Long) {
+        withContext(NonCancellable + ioDispatcher) {
             try {
                 bridge.cancel(handle)
             } catch (_: Exception) {

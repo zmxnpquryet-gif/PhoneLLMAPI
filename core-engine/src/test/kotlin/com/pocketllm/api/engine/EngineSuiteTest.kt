@@ -6,8 +6,13 @@ import com.pocketllm.api.protocol.systemone.SystemOneQuestion
 import com.pocketllm.api.protocol.systemone.SystemOneRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -33,6 +38,7 @@ class EngineSuiteTest {
         private val kvReused: Int = 12,
     ) : LlamaBridge {
         val cancelCalls = AtomicInteger(0)
+        var onLoad: () -> Unit = {}
         val unloadCalls = AtomicInteger(0)
         val clearKvCalls = AtomicInteger(0)
         var lastDecodeThreads = -1
@@ -51,6 +57,7 @@ class EngineSuiteTest {
         override fun isNativeLibraryLoaded(): Boolean = true
         override fun initBackend(nativeLibDir: String?): Boolean = true
         override fun loadModel(path: String, config: ModelLoadConfig): Long {
+            onLoad()
             loadAttempts.add(config.gpuLayers)
             if (failGpuLoads && config.gpuLayers != 0) return 0L
             return 42L
@@ -365,6 +372,96 @@ class EngineSuiteTest {
     }
 
     @Test
+    fun `cancelling a zero retention stream frees its model before the next turn`() = runTest {
+        val owner = SupervisorJob()
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge, scope = CoroutineScope(coroutineContext + owner))
+        try {
+            val model = testGgufDescriptor()
+            manager.registerModels(listOf(model))
+            val started = CompletableDeferred<Unit>()
+            val stream = launch {
+                val request = GenerationRequest(modelId = model.id, prompt = "test")
+                manager.generate(request, keepAliveMs = 0L).collect {
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            started.await()
+            stream.cancelAndJoin()
+            owner.children.forEach { it.join() }
+            assertNull(manager.loadedModel.value)
+            assertEquals(1, bridge.unloadCalls.get())
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `idle expiry frees the native handle exactly once`() = runTest {
+        val owner = SupervisorJob()
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge, scope = CoroutineScope(coroutineContext + owner))
+        try {
+            val model = testGgufDescriptor()
+            manager.registerModels(listOf(model))
+            manager.ensureLoaded(model.id, keepAliveMs = 100L)
+            owner.children.single().join()
+            assertNull(manager.loadedModel.value)
+            assertEquals(1, bridge.unloadCalls.get())
+        } finally {
+            manager.shutdown()
+        }
+        assertEquals(1, bridge.unloadCalls.get())
+    }
+
+    @Test
+    fun `cancelling a native load before its result is delivered releases that handle`() = runTest {
+        val bridge = FakeLlamaBridge()
+        val engine = LlamaCppEngine(bridge)
+        val job = launch {
+            val loading = coroutineContext.job
+            bridge.onLoad = { loading.cancel() }
+            engine.loadModel(testGgufDescriptor(), ModelLoadConfig())
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertFalse(engine.isLoaded())
+        assertEquals(1, bridge.unloadCalls.get())
+    }
+
+    @Test
+    fun `cancelling a waiting request leaves the running inference alone`() = runTest {
+        val scheduler = InferenceScheduler(maxQueueSize = 1)
+        var aborted = false
+        scheduler.withInferenceSlot {
+            val waiter = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                scheduler.withInferenceSlot(onCancelRunning = { aborted = true }) {
+                    error("slot occupied")
+                }
+            }
+            assertEquals(1, scheduler.snapshot.value.queuedCount)
+            waiter.cancel()
+            waiter.join()
+            assertFalse(aborted)
+            assertEquals(0, scheduler.snapshot.value.queuedCount)
+            assertEquals(1, scheduler.snapshot.value.activeCount)
+        }
+        assertEquals(1L, scheduler.snapshot.value.totalCancelled)
+        assertEquals(0, scheduler.snapshot.value.activeCount)
+    }
+
+    @Test
+    fun `zero waiting capacity still admits the first inference`() = runTest {
+        val scheduler = InferenceScheduler(maxQueueSize = 0)
+        scheduler.withInferenceSlot {
+            assertFailsWith<QueueFullException> { scheduler.withInferenceSlot {} }
+        }
+        assertEquals(1L, scheduler.snapshot.value.totalCompleted)
+        assertEquals(1L, scheduler.snapshot.value.totalRejected)
+    }
+
+    @Test
     fun `ModelLifecycleManager caches model, runs preLoadHook, and honors keep_alive=0 unload`() = runTest {
         val preLoadCount = AtomicInteger(0)
         val bridge = FakeLlamaBridge()
@@ -529,6 +626,87 @@ class EngineSuiteTest {
         )
         val layaRes = engine.evaluateDecision(layaReq)
         assertTrue((layaRes.answers["urgent"]?.noul ?: 1.0) < 0.2)
+    }
+
+    @Test
+    fun `changing GPU offload on the same model reloads the native context`() = runTest {
+        val bridge = FakeLlamaBridge()
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        val cpu = ModelLoadConfig(gpuLayers = 0)
+        manager.registerModels(listOf(model))
+        try {
+            manager.ensureLoaded(model.id, cpu)
+            manager.ensureLoaded(model.id, cpu.copy(gpuLayers = 999))
+            manager.ensureLoaded(model.id, cpu)
+            assertEquals(listOf(0, 999, 0), bridge.loadAttempts)
+            assertEquals(2, bridge.unloadCalls.get())
+            assertEquals(0, manager.loadedModel.value?.config?.gpuLayers)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `repeated GPU requests reuse CPU fallback without reporting GPU acceleration`() = runTest {
+        val bridge = FakeLlamaBridge().apply { failGpuLoads = true }
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        val gpu = ModelLoadConfig(gpuLayers = 999)
+        manager.registerModels(listOf(model))
+        try {
+            manager.ensureLoaded(model.id, gpu)
+            val (engine, reused) = manager.ensureLoaded(model.id, gpu)
+            assertEquals(0, reused.config.gpuLayers)
+            assertEquals(0, manager.loadedModel.value?.config?.gpuLayers)
+            assertEquals(0, engine.currentLoadedInfo()?.config?.gpuLayers)
+            assertEquals(gpu, manager.localLoadConfig(model.id))
+            assertEquals(listOf(999, 64, 32, 16, 8, 0), bridge.loadAttempts)
+            assertEquals(0L, manager.lastLoadDurationNs.value)
+
+            // Explicitly choosing CPU changes intent even after automatic fallback.
+            manager.ensureLoaded(model.id, gpu.copy(gpuLayers = 0))
+            assertEquals(1, bridge.unloadCalls.get())
+            assertEquals(0, manager.localLoadConfig(model.id).gpuLayers)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `thread overrides keep the GPU request and the actual native layer count distinct`() = runTest {
+        val bridge = FakeLlamaBridge().apply {
+            metadataOverride = NativeModelMetadata(gpuLayers = 28)
+        }
+        val manager = ModelLifecycleManager(bridge)
+        val model = testGgufDescriptor()
+        manager.registerModels(listOf(model))
+        try {
+            manager.ensureLoaded(model.id, ModelLoadConfig(gpuLayers = 999))
+            val override = manager.localLoadConfig(model.id).copy(decodeThreads = 2, prefillThreads = 3)
+            assertEquals(999, override.gpuLayers)
+            val (_, info) = manager.ensureLoaded(model.id, override)
+            assertEquals(listOf(999), bridge.loadAttempts)
+            assertEquals(28, info.config.gpuLayers)
+            assertEquals(28, manager.loadedModel.value?.config?.gpuLayers)
+            assertEquals(override, manager.localLoadConfig(model.id))
+            assertEquals(2, bridge.lastDecodeThreads)
+            assertEquals(3, bridge.lastPrefillThreads)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun `fallback never increases requested GPU offload`() = runTest {
+        val bridge = FakeLlamaBridge().apply { failGpuLoads = true }
+        val engine = LlamaCppEngine(bridge)
+        try {
+            engine.loadModel(testGgufDescriptor(), ModelLoadConfig(gpuLayers = 12))
+            assertEquals(listOf(12, 8, 0), bridge.loadAttempts)
+        } finally {
+            engine.unloadModel()
+        }
     }
 
     @Test
